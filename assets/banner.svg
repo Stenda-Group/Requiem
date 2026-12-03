@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 400" width="1280" height="400" role="img" aria-label="Requiem — mod SDK and remaster for Hitman: Blood Money">
+  <title>Requiem</title>
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="30%" r="80%">
+      <stop offset="0" stop-color="#2b0a0f"/>
+      <stop offset=".5" stop-color="#120b0d"/>
+      <stop offset="1" stop-color="#070708"/>
+    </radialGradient>
+    <linearGradient id="red" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ef2233"/>
+      <stop offset="1" stop-color="#a20a17"/>
+    </linearGradient>
+    <linearGradient id="drop" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#c50d1d"/>
+      <stop offset="1" stop-color="#7d0711"/>
+    </linearGradient>
+    <linearGradient id="pipe" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".10"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="rule" x1="0" x2="1">
+      <stop offset="0" stop-color="#e01b2c" stop-opacity="0"/>
+      <stop offset=".5" stop-color="#e01b2c"/>
+      <stop offset="1" stop-color="#e01b2c" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="14"/>
+    </filter>
+  </defs>
+
+  <rect width="1280" height="400" fill="url(#bg)"/>
+
+  <!-- Organ pipes, very faint, along the bottom: a requiem. -->
+  <g fill="url(#pipe)">
+    <rect x="60" y="250" width="14" height="150"/><rect x="84" y="226" width="14" height="174"/>
+    <rect x="108" y="206" width="14" height="194"/><rect x="132" y="232" width="14" height="168"/>
+    <rect x="156" y="258" width="14" height="142"/><rect x="180" y="280" width="14" height="120"/>
+    <rect x="1086" y="280" width="14" height="120"/><rect x="1110" y="258" width="14" height="142"/>
+    <rect x="1134" y="232" width="14" height="168"/><rect x="1158" y="206" width="14" height="194"/>
+    <rect x="1182" y="226" width="14" height="174"/><rect x="1206" y="250" width="14" height="150"/>
+  </g>
+
+  <!-- The mark, with a red halo behind it. -->
+  <path d="M640 34 L702 96 L640 158 L578 96 Z" fill="#e01b2c" opacity=".55" filter="url(#glow)"/>
+  <path d="M640 34 L702 96 L640 158 L578 96 Z" fill="url(#red)"/>
+  <path d="M640 68 L668 96 L640 124 L612 96 Z" fill="#100b0c"/>
+  <path d="M640 166 C640 166 629 180 629 188 A11 11 0 0 0 651 188 C651 180 640 166 640 166 Z" fill="url(#drop)"/>
+
+  <text x="651" y="276" text-anchor="middle" fill="#f3f3f5"
+        font-family="Bahnschrift, 'DIN Alternate', 'Segoe UI', Helvetica, Arial, sans-serif"
+        font-size="76" font-weight="600" letter-spacing="22">REQUIEM</text>
+  <rect x="440" y="300" width="400" height="2" fill="url(#rule)"/>
+  <text x="642" y="336" text-anchor="middle" fill="#a7a7af"
+        font-family="'Segoe UI', Helvetica, Arial, sans-serif" font-size="20" letter-spacing="4">MOD SDK  ·  REMASTER  ·  HITMAN: BLOOD MONEY</text>
+</svg>

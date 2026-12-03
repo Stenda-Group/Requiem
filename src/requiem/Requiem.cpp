@@ -1,42 +1,44 @@
-// Point d'entrée de Requiem.dll.
+// Requiem.dll entry point.
 //
-// Chargée par nvCPL.dll au début de ZRenderWintelD3D::Init, avant la création
-// du périphérique Direct3D. Le travail se fait dans RequiemDemarrer, appelée
-// par le chargeur une fois LoadLibrary revenu (hors du verrou du chargeur de
-// Windows, où poser des détours est risqué).
-#include "Jeu.h"
-#include "Journal.h"
-#include "Reglages.h"
-#include "Rendu.h"
+// Loaded by nvCPL.dll at the start of ZRenderWintelD3D::Init, before the
+// Direct3D device is created. The work is done in RequiemStart, called by the
+// loader once LoadLibrary has returned (outside the Windows loader lock, where
+// installing hooks is risky).
+#include "Display.h"
+#include "Game.h"
+#include "Log.h"
+#include "Render.h"
+#include "Settings.h"
 #include "Videos.h"
 
 #include <windows.h>
 
-extern "C" __declspec(dllexport) void __cdecl RequiemDemarrer()
+extern "C" __declspec(dllexport) void __cdecl RequiemStart()
 {
-    static bool demarre = false;
-    if (demarre)
+    static bool started = false;
+    if (started)
         return;
-    demarre = true;
+    started = true;
 
-    CreateDirectoryW(Jeu::DossierRequiem().c_str(), nullptr);
-    Journal::Ouvrir(Jeu::DossierRequiem());
-    Journal::Ecrire("Requiem %s", REQUIEM_VERSION);
-    Config::Charger(Jeu::DossierRequiem());
-    Jeu::Identifier();
-    if (Config::Lire().arrierePlan)
-        Jeu::ContinuerEnArrierePlan(true);
-    if (!Rendu::Installer())
+    CreateDirectoryW(Game::RequiemFolder().c_str(), nullptr);
+    Log::Open(Game::RequiemFolder());
+    Log::Write("Requiem %s", REQUIEM_VERSION);
+    Config::Load(Game::RequiemFolder());
+    Game::Identify();
+    if (Config::Get().runInBackground)
+        Game::RunInBackground(true);
+    if (!Render::Install())
     {
-        Journal::Ecrire("Accroche de Direct3D 9 impossible : Requiem reste inactif");
+        Log::Write("Could not hook Direct3D 9: Requiem stays inactive");
         return;
     }
-    Videos::Installer();
+    Display::Install();
+    Videos::Install();
 }
 
-BOOL APIENTRY DllMain(HMODULE module, DWORD raison, LPVOID)
+BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID)
 {
-    if (raison == DLL_PROCESS_ATTACH)
+    if (reason == DLL_PROCESS_ATTACH)
         DisableThreadLibraryCalls(module);
     return TRUE;
 }

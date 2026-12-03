@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Requiem">
+  <title>Requiem</title>
+  <defs>
+    <linearGradient id="red" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ef2233"/>
+      <stop offset="1" stop-color="#a20a17"/>
+    </linearGradient>
+    <linearGradient id="drop" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#c50d1d"/>
+      <stop offset="1" stop-color="#7d0711"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="44" fill="#0b0b0d"/>
+  <!-- The mark: a diamond, hollow, as in the in-game menu. -->
+  <path d="M128 30 L206 108 L128 186 L50 108 Z" fill="url(#red)"/>
+  <path d="M128 72 L164 108 L128 144 L92 108 Z" fill="#0b0b0d"/>
+  <!-- A drop falls from its lower point. -->
+  <path d="M128 196 C128 196 114 214 114 224 A14 14 0 0 0 142 224 C142 214 128 196 128 196 Z" fill="url(#drop)"/>
+</svg>

@@ -1,0 +1,387 @@
+#include "Display.h"
+#include "Game.h"
+#include "Log.h"
+#include "Pattern.h"
+#include "Render.h"
+#include "Settings.h"
+
+#include <MinHook.h>
+#include <windows.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <mutex>
+#include <sstream>
+#include <string>
+
+// Aspect labels, read by the game's Options menu instead of its table of four
+// (see AspectLabel). The first four keep the engine's numbering.
+extern "C" const char* g_requiemAspects[8] = {"4:3", "5:4", "16:9", "16:10", "21:9", "32:9", "3:2", "5:3"};
+
+namespace
+{
+    // An entry of ZRenderWintel::m_Resolutions (Steam build).
+    struct Entry
+    {
+        uint32_t width;
+        uint32_t height;
+        uint32_t bits;
+        uint32_t aspect;     // index into g_requiemAspects
+        uint32_t fullscreen; // read by ChangeResolution
+    };
+    static_assert(sizeof(Entry) == 20);
+
+    constexpr size_t LIST_OFFSET = 0x1380; // ZRenderWintel::GetResolutions: lea eax, [ecx+1380h]
+    constexpr size_t LIST_SIZE = 20;       // including a zeroed entry that ends the list
+
+    constexpr float RATIOS[8] = {4.f / 3.f, 5.f / 4.f, 16.f / 9.f, 16.f / 10.f, 2.38f, 32.f / 9.f, 3.f / 2.f, 5.f / 3.f};
+
+    // Order of preference when the screen offers more modes than the list can hold.
+    constexpr Display::Mode PREFERRED[] = {
+        {1920, 1080}, {2560, 1440}, {3840, 2160}, {3440, 1440}, {2560, 1080}, {3840, 1600}, {5120, 1440},
+        {1920, 1200}, {2560, 1600}, {1280, 720},  {1600, 900},  {1366, 768},  {1680, 1050}, {1440, 900},
+        {1280, 800},  {5120, 2160}, {1024, 768},  {1280, 1024}, {1600, 1200}, {800, 600},
+    };
+
+    using FnProjection = void(__fastcall*)(void* engine, void* edx, float* matrix, void* camera,
+                                            const uint32_t* viewport, int infiniteFar, int firstPerson);
+    using FnChangeResolution = void(__fastcall*)(void* engine, void* edx, const Entry* entry);
+    FnProjection o_Projection = nullptr;
+    FnChangeResolution g_ChangeResolution = nullptr;
+
+    std::mutex g_lock;
+    std::vector<Display::Mode> g_modes;   // offered list, sorted
+    Entry g_list[LIST_SIZE]{};            // as written into the engine
+    bool g_listBuilt = false;
+    bool g_engineListLogged = false;
+    bool g_requestPending = false;
+    Display::Mode g_request;
+
+    uint32_t AspectIndex(uint32_t width, uint32_t height)
+    {
+        if (!height)
+            return 0;
+        const float ratio = float(width) / float(height);
+        uint32_t best = 0;
+        for (uint32_t i = 1; i < 8; ++i)
+            if (std::fabs(RATIOS[i] - ratio) < std::fabs(RATIOS[best] - ratio))
+                best = i;
+        return best;
+    }
+
+    // Replaces "mov ecx, [esp+edx*4+28h] ; mov edx, [eax+4]" (7 bytes) in the menu: the
+    // label comes from g_requiemAspects. Reached through a CALL, so esp is off by 4,
+    // which is why nothing is read from the stack any more.
+    __declspec(naked) void AspectLabel()
+    {
+        __asm {
+            and edx, 7
+            mov ecx, dword ptr g_requiemAspects[edx * 4]
+            mov edx, dword ptr [eax + 4]
+            ret
+        }
+    }
+
+    bool WriteCall(uint8_t* where, size_t length, void* target)
+    {
+        DWORD protection = 0;
+        if (!VirtualProtect(where, length, PAGE_EXECUTE_READWRITE, &protection))
+            return false;
+        where[0] = 0xE8;
+        const int32_t relative = int32_t(reinterpret_cast<uint8_t*>(target) - (where + 5));
+        std::memcpy(where + 1, &relative, 4);
+        for (size_t i = 5; i < length; ++i)
+            where[i] = 0x90;
+        VirtualProtect(where, length, protection, &protection);
+        FlushInstructionCache(GetCurrentProcess(), where, length);
+        return true;
+    }
+
+    void __fastcall h_Projection(void* engine, void* edx, float* m, void* camera, const uint32_t* viewport,
+                                 int infiniteFar, int firstPerson)
+    {
+        o_Projection(engine, edx, m, camera, viewport, infiniteFar, firstPerson);
+        if (!Config::Get().horPlus || !m || !viewport || m[11] != 1.0f)
+            return; // setting off, or orthographic projection
+
+        // Only views the size of the screen: a light's shadow map also goes through here,
+        // with its own size, and must not be distorted.
+        const auto& state = Render::Get();
+        if (viewport[2] - viewport[0] != state.width || viewport[3] - viewport[1] != state.height)
+            return;
+        const float k = Display::HorPlusFactor();
+        if (k <= 1.001f)
+            return;
+
+        // The camera of the UI windows ("Welcome to the training mission"…) also goes
+        // through here: exactly 45° and a far plane at 3,000, while the game's cameras see
+        // to 20,000 or 30,000. Widened, the UI shrank by as much; it is left alone.
+        const auto* space = static_cast<const uint8_t*>(camera);
+        const float angle = *reinterpret_cast<const float*>(space + (firstPerson ? 0x108 : 0x104));
+        const float farPlane = *reinterpret_cast<const float*>(space + 0x100);
+        if (std::fabs(angle - 0.7853982f) < 1e-4f && farPlane <= 3000.5f)
+            return;
+
+        static bool logged = false;
+        if (!logged)
+        {
+            logged = true;
+            Log::Write("Hor+: factor %.3f, angle %.1f° -> %.1f° (horizontal), %.1f° -> %.1f° (vertical)", k,
+                       2.f * std::atan(1.f / m[0]) * 57.29578f, 2.f * std::atan(k / m[0]) * 57.29578f,
+                       2.f * std::atan(1.f / m[5]) * 57.29578f, 2.f * std::atan(k / m[5]) * 57.29578f);
+        }
+        m[0] /= k; // 1 / tan(horizontal angle / 2)
+        m[5] /= k; // 1 / tan(vertical angle / 2)
+    }
+
+    // The screen's modes, without duplicates, within what the engine's list can hold.
+    std::vector<Display::Mode> ReadScreenModes()
+    {
+        std::vector<Display::Mode> modes;
+        const auto& state = Render::Get();
+        if (!state.device)
+            return modes;
+        IDirect3D9* d3d = nullptr;
+        D3DDEVICE_CREATION_PARAMETERS creation{};
+        if (FAILED(state.device->GetDirect3D(&d3d)) || FAILED(state.device->GetCreationParameters(&creation)))
+            return modes;
+
+        D3DDISPLAYMODE desktop{};
+        d3d->GetAdapterDisplayMode(creation.AdapterOrdinal, &desktop);
+        const bool windowed = state.parameters.Windowed != FALSE;
+        const UINT count = d3d->GetAdapterModeCount(creation.AdapterOrdinal, D3DFMT_X8R8G8B8);
+        for (UINT i = 0; i < count; ++i)
+        {
+            D3DDISPLAYMODE m{};
+            if (FAILED(d3d->EnumAdapterModes(creation.AdapterOrdinal, D3DFMT_X8R8G8B8, i, &m)))
+                continue;
+            if (m.Width < 800 || m.Height < 600)
+                continue;
+            // Narrower than 5:4 (1920x2160: half a DSR or picture-by-picture screen): no game
+            // is shown that way, and the menu has no label for it.
+            if (m.Width * 4 < m.Height * 5)
+                continue;
+            // In a window, nothing larger than the desktop (the engine's own rule).
+            if (windowed && (m.Width > desktop.Width || m.Height > desktop.Height))
+                continue;
+            const bool known = std::any_of(modes.begin(), modes.end(), [&](const Display::Mode& x) {
+                return x.width == m.Width && x.height == m.Height;
+            });
+            if (!known)
+                modes.push_back({m.Width, m.Height});
+        }
+        d3d->Release();
+
+        if (modes.size() > LIST_SIZE - 1)
+        {
+            // Too many modes: the desktop size, then the common formats, then the largest.
+            auto rank = [&](const Display::Mode& x) -> int {
+                if (x.width == desktop.Width && x.height == desktop.Height)
+                    return -1;
+                for (int i = 0; i < int(std::size(PREFERRED)); ++i)
+                    if (PREFERRED[i].width == x.width && PREFERRED[i].height == x.height)
+                        return i;
+                return 1000 - int((x.width * x.height) / 100000);
+            };
+            std::stable_sort(modes.begin(), modes.end(),
+                             [&](const Display::Mode& a, const Display::Mode& b) { return rank(a) < rank(b); });
+            modes.resize(LIST_SIZE - 1);
+        }
+        std::sort(modes.begin(), modes.end(), [](const Display::Mode& a, const Display::Mode& b) {
+            return a.width != b.width ? a.width < b.width : a.height < b.height;
+        });
+        return modes;
+    }
+
+    void LogList(const char* title, const Entry* list)
+    {
+        std::string text;
+        for (size_t i = 0; i < LIST_SIZE && list[i].width; ++i)
+        {
+            char one[64];
+            sprintf_s(one, "%s%ux%u (a%u f%u)", i ? ", " : "", list[i].width, list[i].height, list[i].aspect,
+                      list[i].fullscreen);
+            text += one;
+        }
+        Log::Write("%s: %s", title, text.empty() ? "(empty)" : text.c_str());
+    }
+
+    // A resolution chosen in Requiem's overlay is also written to HitmanBloodMoney.ini,
+    // which the game reads at start-up ("Resolution 1920x1080").
+    void SaveToGameIni(Display::Mode mode)
+    {
+        const std::wstring path = Game::Folder() + L"\\HitmanBloodMoney.ini";
+        std::ifstream input(path, std::ios::binary);
+        if (!input)
+            return;
+        std::stringstream buffer;
+        buffer << input.rdbuf();
+        input.close();
+        std::string text = buffer.str();
+        char line[64];
+        sprintf_s(line, "Resolution %ux%u", mode.width, mode.height);
+        size_t start = 0;
+        bool replaced = false;
+        while (start < text.size())
+        {
+            size_t end = text.find('\n', start);
+            if (end == std::string::npos)
+                end = text.size();
+            if (text.compare(start, 11, "Resolution ") == 0)
+            {
+                size_t lineEnd = end;
+                if (lineEnd > start && text[lineEnd - 1] == '\r')
+                    --lineEnd;
+                text.replace(start, lineEnd - start, line);
+                replaced = true;
+                break;
+            }
+            start = end + 1;
+        }
+        if (!replaced)
+            text += std::string("\r\n") + line + "\r\n";
+        std::ofstream output(path, std::ios::binary | std::ios::trunc);
+        output << text;
+    }
+}
+
+bool Display::Install()
+{
+    const Pattern::Region image = Pattern::GameImage();
+    bool all = true;
+
+    // ZRenderWintelD3D::CreateFrustumFromCameraSpace (0x488D10 in the Steam build).
+    if (const uint8_t* projection = Pattern::Find(image,
+            "83 EC 0C 8B 44 24 18 8B 10 56 8B F1 8B 48 08 2B CA 85 C9 89 4C 24 1C DB 44 24 1C 57 7D 06 D8 05 "
+            "?? ?? ?? ?? 8B 50 0C D9 5C 24 08 2B 50 04",
+            "ZRenderWintelD3D::CreateFrustumFromCameraSpace"))
+    {
+        MH_STATUS s = MH_CreateHook(const_cast<uint8_t*>(projection), reinterpret_cast<void*>(&h_Projection),
+                                    reinterpret_cast<void**>(&o_Projection));
+        if (s == MH_OK)
+            s = MH_EnableHook(const_cast<uint8_t*>(projection));
+        Log::Write("Hook %-34s %s (%s)", "CreateFrustumFromCameraSpace", s == MH_OK ? "installed" : "FAILED",
+                   MH_StatusToString(s));
+        all &= s == MH_OK;
+    }
+    else
+        all = false;
+
+    // ZRenderWintel::ChangeResolution (0x4847D0): for Requiem's overlay.
+    g_ChangeResolution = reinterpret_cast<FnChangeResolution>(const_cast<uint8_t*>(Pattern::Find(image,
+        "53 56 8B 35 ?? ?? ?? ?? 8B 96 84 00 00 00 57 8B 7C 24 10 8B 07 32 DB 3B D0 74 0A 89 86 94 00 00 00",
+        "ZRenderWintel::ChangeResolution")));
+    all &= g_ChangeResolution != nullptr;
+
+    // The "1920x1080 - ( 16:9 )" text of the Resolution option (0x6952B0).
+    if (const uint8_t* labels = Pattern::Find(image,
+            "C7 44 24 28 ?? ?? ?? ?? C7 44 24 2C ?? ?? ?? ?? C7 44 24 30 ?? ?? ?? ?? C7 44 24 34 ?? ?? ?? ?? "
+            "8B 4C 94 28 8B 50 04 8B 00",
+            "menu aspect labels"))
+    {
+        const bool ok = WriteCall(const_cast<uint8_t*>(labels) + 32, 7, reinterpret_cast<void*>(&AspectLabel));
+        Log::Write("Menu aspect labels: %s", ok ? "Requiem's" : "FAILED (VirtualProtect)");
+        all &= ok;
+    }
+    else
+        all = false;
+    return all;
+}
+
+void Display::BeforeFrame(void* engine)
+{
+    if (!engine || !Render::Get().device)
+        return;
+    auto* list = reinterpret_cast<Entry*>(static_cast<uint8_t*>(engine) + LIST_OFFSET);
+
+    std::lock_guard lock(g_lock);
+    if (!g_listBuilt)
+    {
+        g_modes = ReadScreenModes();
+        g_listBuilt = !g_modes.empty();
+        if (!g_listBuilt)
+            return;
+    }
+
+    // The engine builds its list when the renderer starts (and again if it restarts it):
+    // as soon as it is no longer ours, it is replaced.
+    if (std::memcmp(list, g_list, sizeof(g_list)) != 0)
+    {
+        if (!g_engineListLogged)
+        {
+            g_engineListLogged = true;
+            LogList("Engine list", list);
+        }
+        // The "fullscreen" field: the one the engine set (it follows the current mode).
+        const uint32_t fullscreen = list[0].width ? list[0].fullscreen : (Render::Get().parameters.Windowed ? 0 : 1);
+        std::memset(g_list, 0, sizeof(g_list));
+        for (size_t i = 0; i < g_modes.size() && i < LIST_SIZE - 1; ++i)
+            g_list[i] = {g_modes[i].width, g_modes[i].height, 32, AspectIndex(g_modes[i].width, g_modes[i].height),
+                         fullscreen};
+        std::memcpy(list, g_list, sizeof(g_list));
+        LogList("Requiem list", g_list);
+    }
+}
+
+void Display::AfterFrame(void* engine)
+{
+    // ChangeResolution resizes the window and clears the renderer, which presents a
+    // frame of its own: Flip runs again inside this call. It is therefore made after
+    // the game's frame, without holding the lock, and never twice at once.
+    static bool changing = false;
+    if (changing || !engine || !g_ChangeResolution)
+        return;
+    const Entry* entry = nullptr;
+    Mode mode;
+    {
+        std::lock_guard lock(g_lock);
+        if (!g_requestPending)
+            return;
+        g_requestPending = false;
+        auto* list = reinterpret_cast<Entry*>(static_cast<uint8_t*>(engine) + LIST_OFFSET);
+        for (size_t i = 0; i < LIST_SIZE && g_list[i].width; ++i)
+            if (g_list[i].width == g_request.width && g_list[i].height == g_request.height)
+            {
+                entry = &list[i];
+                mode = g_request;
+                break;
+            }
+    }
+    if (!entry)
+        return;
+    Log::Write("Resolution requested by Requiem: %ux%u", mode.width, mode.height);
+    changing = true;
+    g_ChangeResolution(engine, nullptr, entry);
+    changing = false;
+    SaveToGameIni(mode);
+    Log::Write("Resolution changed: %ux%u", mode.width, mode.height);
+}
+
+std::vector<Display::Mode> Display::Modes()
+{
+    std::lock_guard lock(g_lock);
+    return g_modes;
+}
+
+const char* Display::Aspect(uint32_t width, uint32_t height)
+{
+    return g_requiemAspects[AspectIndex(width, height)];
+}
+
+void Display::Request(Mode mode)
+{
+    std::lock_guard lock(g_lock);
+    g_request = mode;
+    g_requestPending = true;
+}
+
+float Display::HorPlusFactor()
+{
+    const auto& state = Render::Get();
+    if (!state.height)
+        return 1.f;
+    const float k = (float(state.width) / float(state.height)) / (4.f / 3.f);
+    return k > 1.f ? k : 1.f;
+}

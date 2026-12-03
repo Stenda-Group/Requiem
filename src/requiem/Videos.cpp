@@ -1,7 +1,7 @@
 #include "Videos.h"
-#include "Jeu.h"
-#include "Journal.h"
-#include "Reglages.h"
+#include "Game.h"
+#include "Log.h"
+#include "Settings.h"
 
 #include <MinHook.h>
 #include <windows.h>
@@ -13,88 +13,88 @@ namespace
     using FnBinkOpen = void*(__stdcall*)(const char*, unsigned int);
     FnBinkOpen o_BinkOpen = nullptr;
     using FnBinkGoto = void(__stdcall*)(void*, unsigned int, int);
-    FnBinkGoto o_BinkGoto = nullptr; // appelée telle quelle, pas détournée
+    FnBinkGoto o_BinkGoto = nullptr; // called as is, not hooked
 
-    // Nom de la vidéo sans dossier ni extension, en minuscules : « Movies/Intro_bi.bik » → « intro_bi ».
-    std::string NomCourt(const char* chemin)
+    // Video name without folder or extension, in lower case: "Movies/Intro_bi.bik" -> "intro_bi".
+    std::string ShortName(const char* path)
     {
-        std::string nom = chemin ? chemin : "";
-        const size_t barre = nom.find_last_of("/\\");
-        if (barre != std::string::npos)
-            nom.erase(0, barre + 1);
-        const size_t point = nom.find_last_of('.');
-        if (point != std::string::npos)
-            nom.erase(point);
-        for (char& c : nom)
+        std::string name = path ? path : "";
+        const size_t slash = name.find_last_of("/\\");
+        if (slash != std::string::npos)
+            name.erase(0, slash + 1);
+        const size_t dot = name.find_last_of('.');
+        if (dot != std::string::npos)
+            name.erase(dot);
+        for (char& c : name)
             c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        return nom;
+        return name;
     }
 
-    bool APasser(const std::string& nom)
+    bool ShouldSkip(const std::string& name)
     {
-        // Liste du réglage [Videos] passer, séparée par des virgules (« * » : toutes).
-        const std::string& liste = Config::Lire().videosAPasser;
-        size_t debut = 0;
-        while (debut <= liste.size())
+        // The [Videos] skip setting, comma-separated ("*": all of them).
+        const std::string& list = Config::Get().skipVideos;
+        size_t start = 0;
+        while (start <= list.size())
         {
-            size_t fin = liste.find(',', debut);
-            if (fin == std::string::npos)
-                fin = liste.size();
-            std::string element = liste.substr(debut, fin - debut);
-            element.erase(0, element.find_first_not_of(" \t"));
-            element.erase(element.find_last_not_of(" \t") + 1);
-            for (char& c : element)
+            size_t end = list.find(',', start);
+            if (end == std::string::npos)
+                end = list.size();
+            std::string item = list.substr(start, end - start);
+            item.erase(0, item.find_first_not_of(" \t"));
+            item.erase(item.find_last_not_of(" \t") + 1);
+            for (char& c : item)
                 c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            if (element == "*" || (!element.empty() && element == nom))
+            if (item == "*" || (!item.empty() && item == name))
                 return true;
-            debut = fin + 1;
+            start = end + 1;
         }
         return false;
     }
 
-    void* __stdcall h_BinkOpen(const char* chemin, unsigned int drapeaux)
+    void* __stdcall h_BinkOpen(const char* path, unsigned int flags)
     {
-        void* bink = o_BinkOpen(chemin, drapeaux);
+        void* bink = o_BinkOpen(path, flags);
         if (!bink)
         {
-            Journal::Ecrire("Vidéo « %s » introuvable", chemin ? chemin : "?");
+            Log::Write("Video \"%s\" not found", path ? path : "?");
             return bink;
         }
 
-        // Structure Bink : Width, Height, Frames, FrameNum (images numérotées depuis 1).
-        auto* champs = static_cast<unsigned int*>(bink);
-        const unsigned int images = champs[2];
-        if (APasser(NomCourt(chemin)) && images > 1 && o_BinkGoto)
+        // Bink structure: Width, Height, Frames, FrameNum (frames numbered from 1).
+        auto* fields = static_cast<unsigned int*>(bink);
+        const unsigned int frames = fields[2];
+        if (ShouldSkip(ShortName(path)) && frames > 1 && o_BinkGoto)
         {
-            // Placée sur l'avant-dernière image : le jeu affiche une image, BinkNextFrame
-            // atteint la dernière et ZWintelVideoBink::ShowNextFrame déclare la fin.
-            // (Refuser l'ouverture fait planter l'exécutable Steam, qui ne teste pas le retour.)
-            o_BinkGoto(bink, images - 1, 0);
-            Journal::Ecrire("Vidéo « %s » sautée (%u images)", chemin, images);
+            // Moved to the second-to-last frame: the game shows one frame, BinkNextFrame
+            // reaches the last one and ZWintelVideoBink::ShowNextFrame declares the end.
+            // (Refusing to open it crashes the Steam executable, which does not check the result.)
+            o_BinkGoto(bink, frames - 1, 0);
+            Log::Write("Video \"%s\" skipped (%u frames)", path, frames);
         }
         else
-            Journal::Ecrire("Vidéo « %s » ouverte (%u images)", chemin ? chemin : "?", images);
+            Log::Write("Video \"%s\" opened (%u frames)", path ? path : "?", frames);
         return bink;
     }
 }
 
-bool Videos::Installer()
+bool Videos::Install()
 {
-    // binkw32.dll est à côté de l'exécutable ; le jeu la chargera de là, on la charge d'avance.
-    const std::wstring chemin = Jeu::Dossier() + L"\\binkw32.dll";
-    HMODULE bink = LoadLibraryW(chemin.c_str());
-    void* cible = bink ? reinterpret_cast<void*>(GetProcAddress(bink, "_BinkOpen@8")) : nullptr;
-    if (!cible)
+    // binkw32.dll sits next to the executable; the game will load it from there, we load it first.
+    const std::wstring path = Game::Folder() + L"\\binkw32.dll";
+    HMODULE bink = LoadLibraryW(path.c_str());
+    void* target = bink ? reinterpret_cast<void*>(GetProcAddress(bink, "_BinkOpen@8")) : nullptr;
+    if (!target)
     {
-        Journal::Ecrire("binkw32.dll ou _BinkOpen@8 introuvable : les vidéos ne sont pas suivies");
+        Log::Write("binkw32.dll or _BinkOpen@8 not found: videos are not tracked");
         return false;
     }
     o_BinkGoto = reinterpret_cast<FnBinkGoto>(GetProcAddress(bink, "_BinkGoto@12"));
     if (!o_BinkGoto)
-        Journal::Ecrire("_BinkGoto@12 introuvable : aucune vidéo ne sera sautée");
-    MH_STATUS s = MH_CreateHook(cible, reinterpret_cast<void*>(&h_BinkOpen), reinterpret_cast<void**>(&o_BinkOpen));
+        Log::Write("_BinkGoto@12 not found: no video will be skipped");
+    MH_STATUS s = MH_CreateHook(target, reinterpret_cast<void*>(&h_BinkOpen), reinterpret_cast<void**>(&o_BinkOpen));
     if (s == MH_OK)
-        s = MH_EnableHook(cible);
-    Journal::Ecrire("Détour %-28s %s (%s)", "BinkOpen", s == MH_OK ? "posé" : "ÉCHEC", MH_StatusToString(s));
+        s = MH_EnableHook(target);
+    Log::Write("Hook %-34s %s (%s)", "BinkOpen", s == MH_OK ? "installed" : "FAILED", MH_StatusToString(s));
     return s == MH_OK;
 }

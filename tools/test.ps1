@@ -1,0 +1,147 @@
+# Automated Requiem test: starts the game, waits for the screenshot of frame N (or for
+# the last key of -Keys), closes the game, prints the log and converts the screenshot to PNG.
+#
+#   powershell -File tools\test.ps1 [-Frame 300] [-Timeout 60] [-Fullscreen] [-Menu] [-Resolution 3440x1440]
+#                                   [-Keys "12:DOWN 1:SPACE 3:F12"] [-Scene M00\M00_main.gms] [-Output <folder>]
+#
+# requiem.ini and HitmanBloodMoney.ini are put back as they were before the test.
+param(
+    [int]$Frame = 300,
+    [int]$Timeout = 60,
+    [switch]$Fullscreen,
+    [switch]$Menu,
+    [string]$Resolution,   # "3440x1440": replaces Resolution in HitmanBloodMoney.ini
+    [string]$Keys,         # "8:DOWN 0.4:SPACE 1:CLICK@290,290 …": seconds to wait, then a key or a click
+                           # (coordinates in the game image); F12 takes the screenshot
+    [string]$Scene,        # "M00\M00_main.gms": starts straight on this scene
+    [string]$Output = "$PSScriptRoot\..\tests",
+    [string]$Game = "C:\Program Files (x86)\Steam\steamapps\common\Hitman Blood Money"
+)
+$ErrorActionPreference = 'Stop'
+$requiem = Join-Path $Game 'Requiem'
+$ini = Join-Path $requiem 'requiem.ini'
+$log = Join-Path $requiem 'requiem.log'
+$screenshots = Join-Path $requiem 'screenshots'
+
+if (Get-Process HitmanBloodMoney -ErrorAction SilentlyContinue) { throw 'The game is already running: close it before the test.' }
+
+New-Item -ItemType Directory -Force $requiem, $Output | Out-Null
+$iniBefore = if (Test-Path $ini) { [IO.File]::ReadAllBytes($ini) } else { $null }
+$existing = @(Get-ChildItem $screenshots -Filter *.bmp -ErrorAction SilentlyContinue | ForEach-Object FullName)
+
+Add-Type -Namespace Requiem -Name Input -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint type);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, System.UIntPtr extra);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr window);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
+// Windows only lets another program take the foreground after a key press: Alt.
+public static void Front(System.IntPtr window) {
+    if (GetForegroundWindow() == window) return;
+    keybd_event(0x12, 0, 0, System.UIntPtr.Zero);
+    keybd_event(0x12, 0, 2, System.UIntPtr.Zero);
+    SetForegroundWindow(window);
+}
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+public struct Point { public int X; public int Y; }
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ClientToScreen(System.IntPtr window, ref Point p);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, uint data, System.UIntPtr extra);
+// Left click at (x, y) of the game window's client area.
+public static void Click(System.IntPtr window, int x, int y) {
+    Point p; p.X = x; p.Y = y;
+    ClientToScreen(window, ref p);
+    SetCursorPos(p.X, p.Y);
+    System.Threading.Thread.Sleep(120);
+    mouse_event(0x0002, 0, 0, 0, System.UIntPtr.Zero);
+    System.Threading.Thread.Sleep(80);
+    mouse_event(0x0004, 0, 0, 0, System.UIntPtr.Zero);
+}
+// DirectInput reads the scan code: both are sent.
+public static void Key(byte vk) {
+    byte scan = (byte)MapVirtualKey(vk, 0);
+    uint extended = (vk == 0x25 || vk == 0x26 || vk == 0x27 || vk == 0x28 || vk == 0x21 || vk == 0x22) ? 1u : 0u;
+    keybd_event(vk, scan, extended, System.UIntPtr.Zero);
+    System.Threading.Thread.Sleep(60);
+    keybd_event(vk, scan, extended | 2u, System.UIntPtr.Zero);
+}
+'@
+Add-Type -Namespace Requiem -Name Ini -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern bool WritePrivateProfileString(string section, string key, string value, string file);
+'@
+# With -Keys, the last key (F12) takes the screenshot, not a frame number.
+[Requiem.Ini]::WritePrivateProfileString('Screenshot', 'auto_frame', $(if ($Keys) { '0' } else { "$Frame" }), $ini) | Out-Null
+# The engine pauses without focus: during the test it keeps running.
+[Requiem.Ini]::WritePrivateProfileString('Game', 'run_in_background', '1', $ini) | Out-Null
+# Videos do not go through Flip: they are skipped to reach the menu.
+[Requiem.Ini]::WritePrivateProfileString('Videos', 'skip', '*', $ini) | Out-Null
+# -Menu: Requiem's menu is open on the screenshot.
+[Requiem.Ini]::WritePrivateProfileString('Overlay', 'open', $(if ($Menu) { '1' } else { '0' }), $ini) | Out-Null
+
+# Windowed test (no display mode change) unless -Fullscreen; HitmanBloodMoney.ini is put
+# back as it was afterwards.
+$gameIni = Join-Path $Game 'HitmanBloodMoney.ini'
+$gameIniBefore = [IO.File]::ReadAllBytes($gameIni)
+$text = [Text.Encoding]::Default.GetString($gameIniBefore)
+if (-not $Fullscreen) { $text = $text -replace '(?m)^Window\s+\d+', 'Window 1' }
+if ($Resolution) { $text = $text -replace '(?m)^Resolution\s+\S+', "Resolution $Resolution" }
+if ($Scene) { $text = $text -replace '(?m)^DefaultScene=.*$', "DefaultScene=$Scene" }
+[IO.File]::WriteAllBytes($gameIni, [Text.Encoding]::Default.GetBytes($text))
+
+# The executable carries Steam's old DRM: started directly, it shows "Failed to find
+# Steam" and exits (code -1). It is therefore started through Steam, and followed by name.
+# SteamAppId/SteamGameId do not satisfy it. Steam offers two launch options (Play,
+# Configuration): in the window it opens, choose "Play" and tick "Always use this option"
+# once and for all, otherwise the test waits in front of that window.
+$start = Get-Date
+Start-Process 'steam://rungameid/6860'
+try {
+    $deadline = $start.AddSeconds($Timeout)
+    $seen = $false
+    if ($Keys) {
+        $codes = @{ UP = 0x26; DOWN = 0x28; LEFT = 0x25; RIGHT = 0x27; RETURN = 0x0D; ESCAPE = 0x1B; SPACE = 0x20;
+                    PGUP = 0x21; PGDN = 0x22; F9 = 0x78; F12 = 0x7B }
+        while (-not (Get-Process HitmanBloodMoney -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
+        $seen = $true
+        foreach ($step in ($Keys -split '\s+' | Where-Object { $_ })) {
+            $wait, $name = $step -split ':'
+            Start-Sleep -Milliseconds ([int]([double]$wait * 1000))
+            # The game window, as Requiem logged it ("CreateDevice: … window 071B0342").
+            $line = if (Test-Path $log) { Select-String -Path $log -Pattern 'CreateDevice: .*window ([0-9A-F]+)' -Encoding UTF8 | Select-Object -Last 1 }
+            $window = [IntPtr]::Zero
+            if ($line) {
+                $window = [IntPtr][Convert]::ToInt64($line.Matches[0].Groups[1].Value, 16)
+                [Requiem.Input]::Front($window)
+                Start-Sleep -Milliseconds 150
+            }
+            if ($name -match '^CLICK@(\d+),(\d+)$') { [Requiem.Input]::Click($window, [int]$Matches[1], [int]$Matches[2]) }
+            else { [Requiem.Input]::Key([byte]$codes[$name.ToUpper()]) }
+        }
+    }
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 500
+        $running = @(Get-Process HitmanBloodMoney -ErrorAction SilentlyContinue)
+        if ($running.Count) { $seen = $true }
+        elseif ($seen -and ((Get-Date) - $start).TotalSeconds -gt 15) { 'The game stopped by itself.'; break }
+        if ((Test-Path $log) -and (Get-Item $log).LastWriteTime -gt $start -and
+            (Select-String -Path $log -Pattern 'Screenshot \d' -Quiet)) { Start-Sleep -Milliseconds 500; break }
+    }
+    if (-not $seen) { 'The game did not start (did Steam open a window?).' }
+} finally {
+    Get-Process HitmanBloodMoney -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep -Milliseconds 300
+    [IO.File]::WriteAllBytes($gameIni, $gameIniBefore)
+    if ($iniBefore) { [IO.File]::WriteAllBytes($ini, $iniBefore) } else { [Requiem.Ini]::WritePrivateProfileString('Screenshot', 'auto_frame', '0', $ini) | Out-Null }
+}
+
+'---- log'
+if (Test-Path $log) { Get-Content $log -Encoding UTF8 } else { '(no log: Requiem was not loaded)' }
+
+Add-Type -AssemblyName System.Drawing
+Get-ChildItem $screenshots -Filter *.bmp -ErrorAction SilentlyContinue | Where-Object { $existing -notcontains $_.FullName } | ForEach-Object {
+    $png = Join-Path $Output ($_.BaseName + '.png')
+    $img = [Drawing.Image]::FromFile($_.FullName)
+    $img.Save($png, [Drawing.Imaging.ImageFormat]::Png)
+    $img.Dispose()
+    "Screenshot: $png"
+}

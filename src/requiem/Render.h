@@ -1,0 +1,33 @@
+// Direct3D 9 hooks.
+//
+// The game creates its device in ZRenderWintelD3D::Init, right after the SLI
+// probe that loaded Requiem: hooking Direct3DCreate9, then
+// IDirect3D9::CreateDevice, then the device functions is therefore enough.
+// None of this depends on the game build.
+//
+// The game presents its frames through IDirect3DSwapChain9::Present, in
+// ZRenderWintelD3D::Flip: the overlay is drawn in a hook of Flip, not of
+// Present, where the Steam overlay is already hooked (see Render.cpp).
+#pragma once
+#include <d3d9.h>
+#include <cstdint>
+#include <string>
+
+namespace Render
+{
+    struct State
+    {
+        IDirect3DDevice9* device = nullptr;
+        HWND window = nullptr;
+        std::string adapter;            // graphics card name
+        D3DPRESENT_PARAMETERS parameters{};
+        uint32_t width = 0;             // size of the image the game presents (read on every Flip:
+        uint32_t height = 0;            // in a window it changes size without a Reset)
+        unsigned long long frames = 0;  // frames presented since start-up
+        double fps = 0.0;
+        double msPerFrame = 0.0;
+    };
+
+    bool Install();
+    const State& Get();
+}

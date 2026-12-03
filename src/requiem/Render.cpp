@@ -1,0 +1,253 @@
+#include "Render.h"
+#include "Display.h"
+#include "Log.h"
+#include "Overlay.h"
+#include "Pattern.h"
+#include "Screenshot.h"
+#include "Settings.h"
+
+#include <MinHook.h>
+#include <cstdint>
+#include <cstdio>
+#include <windows.h>
+
+// Three hooks, each chosen on purpose:
+//
+//  - Direct3DCreate9 and IDirect3D9::CreateDevice: MinHook detours. They are used
+//    once, at start-up, to learn about the device.
+//
+//  - IDirect3DDevice9::Reset: vtable entry replaced (the overlay must release its
+//    resources before a Reset and rebuild them afterwards).
+//
+//  - The frame: a detour of ZRenderWintelD3D::Flip, the GAME function that calls
+//    m_pSwapChain->Present. Present itself is no longer hooked, the Steam overlay
+//    (GameOverlayRenderer) is already there (seen on 2026-12-03):
+//      * a MinHook detour of SwapChain::Present's code was overwritten by its own
+//        after one frame;
+//      * replacing the vtable entry caused endless recursion: called from d3d9's
+//        Present, the overlay calls Present again THROUGH THE VTABLE, lands back in
+//        Requiem, which sends it into d3d9… (stack overflow, 6,442 rounds).
+//    Flip comes before all of that: Requiem draws, then the game presents, and the
+//    Steam overlay does its job afterwards as if it were alone.
+
+namespace
+{
+    Render::State g_state;
+
+    // Vtable indices (declaration order in d3d9.h).
+    constexpr int VT_D3D9_CREATEDEVICE = 16;
+    constexpr int VT_DEVICE_RESET = 16;
+
+    using FnDirect3DCreate9 = IDirect3D9*(WINAPI*)(UINT);
+    using FnCreateDevice = HRESULT(STDMETHODCALLTYPE*)(IDirect3D9*, UINT, D3DDEVTYPE, HWND, DWORD,
+                                                        D3DPRESENT_PARAMETERS*, IDirect3DDevice9**);
+    using FnReset = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*);
+
+    FnDirect3DCreate9 o_Direct3DCreate9 = nullptr;
+    FnCreateDevice o_CreateDevice = nullptr;
+    FnReset o_Reset = nullptr;
+
+    // ZRenderWintelD3D::Flip (__thiscall, no argument) and the offset of m_pSwapChain
+    // in the object, read from the pattern.
+    using FnFlip = void(__fastcall*)(void* engine, void* edx);
+    FnFlip o_Flip = nullptr;
+    uint32_t g_swapChainOffset = 0;
+
+    LARGE_INTEGER g_frequency{};
+    LARGE_INTEGER g_lastFrame{};
+
+    void* Virtual(void* object, int index)
+    {
+        return (*reinterpret_cast<void***>(object))[index];
+    }
+
+    bool Hook(void* target, void* detour, void** original, const char* name)
+    {
+        if (*original)
+            return true; // already installed (same code for every instance)
+        MH_STATUS s = MH_CreateHook(target, detour, original);
+        if (s == MH_OK)
+            s = MH_EnableHook(target);
+        Log::Write("Hook %-34s %s (%s)", name, s == MH_OK ? "installed" : "FAILED", MH_StatusToString(s));
+        return s == MH_OK;
+    }
+
+    // Replaces entry "index" of the object's vtable. Returns the previous value in
+    // "original", or nothing if the entry already points to our function.
+    bool ReplaceInVtable(void* object, int index, void* detour, void** original, const char* name)
+    {
+        void** entry = *reinterpret_cast<void***>(object) + index;
+        if (*entry == detour)
+            return true;
+        DWORD protection = 0;
+        if (!VirtualProtect(entry, sizeof(void*), PAGE_READWRITE, &protection))
+        {
+            Log::Write("Vtable %-34s FAILED (VirtualProtect, error %lu)", name, GetLastError());
+            return false;
+        }
+        *original = *entry;
+        *entry = detour;
+        VirtualProtect(entry, sizeof(void*), protection, &protection);
+        Log::Write("Vtable %-34s replaced (table %p)", name, *reinterpret_cast<void***>(object));
+        return true;
+    }
+
+    void LogParameters(const char* when, const D3DPRESENT_PARAMETERS& p)
+    {
+        Log::Write("%s: %ux%u, %s, %u Hz, format %d, antialiasing %d (quality %lu), interval 0x%X", when,
+                   p.BackBufferWidth, p.BackBufferHeight, p.Windowed ? "windowed" : "fullscreen",
+                   p.FullScreen_RefreshRateInHz, p.BackBufferFormat, p.MultiSampleType, p.MultiSampleQuality,
+                   p.PresentationInterval);
+    }
+
+    void CountFrame()
+    {
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        if (g_lastFrame.QuadPart)
+        {
+            const double ms = 1000.0 * double(now.QuadPart - g_lastFrame.QuadPart) / double(g_frequency.QuadPart);
+            // Moving average: a readable figure rather than one that flickers.
+            g_state.msPerFrame = g_state.msPerFrame == 0.0 ? ms : g_state.msPerFrame * 0.95 + ms * 0.05;
+            g_state.fps = g_state.msPerFrame > 0.0 ? 1000.0 / g_state.msPerFrame : 0.0;
+        }
+        g_lastFrame = now;
+        ++g_state.frames;
+
+        // Heartbeat in the log: first frame, then every thirty seconds.
+        static LARGE_INTEGER lastBeat{};
+        if (g_state.frames == 1 || double(now.QuadPart - lastBeat.QuadPart) / double(g_frequency.QuadPart) >= 30.0)
+        {
+            lastBeat = now;
+            Log::Write("Frame %llu: %.0f fps, focused %s", g_state.frames, g_state.fps,
+                       GetForegroundWindow() == g_state.window ? "yes" : "no");
+        }
+    }
+
+    // Everything Requiem does on each frame, right before it goes to the screen.
+    void BeforePresent(IDirect3DDevice9* device, IDirect3DSurface9* backBuffer)
+    {
+        CountFrame();
+        Overlay::Draw(device);
+        Screenshot::AfterFrame(device, backBuffer, g_state.frames);
+    }
+
+    // Requiem draws into the game's swap chain buffer, right before the game presents it.
+    void __fastcall h_Flip(void* engine, void* edx)
+    {
+        auto* chain = *reinterpret_cast<IDirect3DSwapChain9**>(static_cast<uint8_t*>(engine) + g_swapChainOffset);
+        if (chain && g_state.device)
+        {
+            D3DPRESENT_PARAMETERS pp{};
+            if (SUCCEEDED(chain->GetPresentParameters(&pp)))
+            {
+                g_state.width = pp.BackBufferWidth;
+                g_state.height = pp.BackBufferHeight;
+            }
+            Display::BeforeFrame(engine);
+            IDirect3DSurface9* backBuffer = nullptr;
+            chain->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &backBuffer);
+            BeforePresent(g_state.device, backBuffer);
+            if (backBuffer)
+                backBuffer->Release();
+        }
+        o_Flip(engine, edx);
+        if (g_state.device)
+            Display::AfterFrame(engine);
+    }
+
+    HRESULT STDMETHODCALLTYPE h_Reset(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* parameters)
+    {
+        Overlay::BeforeReset();
+        if (parameters)
+            LogParameters("Reset requested", *parameters);
+        const HRESULT hr = o_Reset(device, parameters);
+        if (SUCCEEDED(hr) && parameters)
+            g_state.parameters = *parameters;
+        else
+            Log::Write("Reset: failed 0x%08lX", hr);
+        Overlay::AfterReset();
+        return hr;
+    }
+
+    void HookDevice(IDirect3DDevice9* device)
+    {
+        ReplaceInVtable(device, VT_DEVICE_RESET, reinterpret_cast<void*>(&h_Reset),
+                        reinterpret_cast<void**>(&o_Reset), "Device::Reset");
+    }
+
+    HRESULT STDMETHODCALLTYPE h_CreateDevice(IDirect3D9* d3d, UINT adapter, D3DDEVTYPE type, HWND window,
+                                             DWORD behavior, D3DPRESENT_PARAMETERS* parameters,
+                                             IDirect3DDevice9** result)
+    {
+        D3DADAPTER_IDENTIFIER9 identifier{};
+        if (SUCCEEDED(d3d->GetAdapterIdentifier(adapter, 0, &identifier)))
+            g_state.adapter = identifier.Description;
+        Log::Write("CreateDevice: adapter %u (%s), window %p, behavior 0x%lX", adapter, g_state.adapter.c_str(),
+                   window, behavior);
+        if (parameters)
+            LogParameters("Requested parameters", *parameters);
+
+        const HRESULT hr = o_CreateDevice(d3d, adapter, type, window, behavior, parameters, result);
+        if (FAILED(hr) || !result || !*result)
+        {
+            Log::Write("CreateDevice: failed 0x%08lX", hr);
+            return hr;
+        }
+
+        g_state.device = *result;
+        g_state.window = window ? window : (parameters ? parameters->hDeviceWindow : nullptr);
+        if (parameters)
+            g_state.parameters = *parameters;
+        HookDevice(*result);
+        return hr;
+    }
+
+    IDirect3D9* WINAPI h_Direct3DCreate9(UINT version)
+    {
+        IDirect3D9* d3d = o_Direct3DCreate9(version);
+        Log::Write("Direct3DCreate9(0x%X) -> %p", version, d3d);
+        if (d3d)
+            Hook(Virtual(d3d, VT_D3D9_CREATEDEVICE), reinterpret_cast<void*>(&h_CreateDevice),
+                 reinterpret_cast<void**>(&o_CreateDevice), "IDirect3D9::CreateDevice");
+        return d3d;
+    }
+}
+
+bool Render::Install()
+{
+    QueryPerformanceFrequency(&g_frequency);
+
+    if (MH_Initialize() != MH_OK)
+    {
+        Log::Write("MinHook: initialization failed");
+        return false;
+    }
+    HMODULE d3d9 = LoadLibraryW(L"d3d9.dll");
+    void* target = d3d9 ? reinterpret_cast<void*>(GetProcAddress(d3d9, "Direct3DCreate9")) : nullptr;
+    if (!target)
+    {
+        Log::Write("d3d9.dll or Direct3DCreate9 not found");
+        return false;
+    }
+    if (!Hook(target, reinterpret_cast<void*>(&h_Direct3DCreate9), reinterpret_cast<void**>(&o_Direct3DCreate9),
+              "Direct3DCreate9"))
+        return false;
+
+    // ZRenderWintelD3D::Flip: "m_pSwapChain->Present(0, 0, 0, 0, 0)" followed by the test
+    // for D3DERR_DEVICELOST. 0x48BC70 in the Steam build, 0x48BE70 in ReHitman's.
+    const uint8_t* flip = Pattern::Find(Pattern::GameImage(),
+        "A1 ?? ?? ?? ?? 56 8B F1 8B 48 0C E8 ?? ?? ?? ?? 8B 86 ?? ?? ?? ?? 85 C0 74 ?? 8B 08 "
+        "6A 00 6A 00 6A 00 6A 00 6A 00 50 FF 51 0C 3D 68 08 76 88", "ZRenderWintelD3D::Flip");
+    if (!flip)
+        return false;
+    g_swapChainOffset = *reinterpret_cast<const uint32_t*>(flip + 18);
+    Log::Write("ZRenderWintelD3D::Flip found at %p (m_pSwapChain at +0x%X)", flip, g_swapChainOffset);
+    return Hook(const_cast<uint8_t*>(flip), reinterpret_cast<void*>(&h_Flip), reinterpret_cast<void**>(&o_Flip),
+                "ZRenderWintelD3D::Flip");
+}
+
+const Render::State& Render::Get()
+{
+    return g_state;
+}
