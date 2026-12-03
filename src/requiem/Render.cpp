@@ -5,6 +5,7 @@
 #include "Pattern.h"
 #include "Screenshot.h"
 #include "Settings.h"
+#include "UiScale.h"
 
 #include <MinHook.h>
 #include <cstdint>
@@ -18,6 +19,9 @@
 //
 //  - IDirect3DDevice9::Reset: vtable entry replaced (the overlay must release its
 //    resources before a Reset and rebuild them afterwards).
+//
+//  - IDirect3DDevice9::SetSamplerState: vtable entry replaced, for anisotropic
+//    filtering (the game, and its D3DX effects, set their filters through it).
 //
 //  - The frame: a detour of ZRenderWintelD3D::Flip, the GAME function that calls
 //    m_pSwapChain->Present. Present itself is no longer hooked, the Steam overlay
@@ -37,6 +41,7 @@ namespace
     // Vtable indices (declaration order in d3d9.h).
     constexpr int VT_D3D9_CREATEDEVICE = 16;
     constexpr int VT_DEVICE_RESET = 16;
+    constexpr int VT_DEVICE_SETSAMPLERSTATE = 69;
 
     using FnDirect3DCreate9 = IDirect3D9*(WINAPI*)(UINT);
     using FnCreateDevice = HRESULT(STDMETHODCALLTYPE*)(IDirect3D9*, UINT, D3DDEVTYPE, HWND, DWORD,
@@ -46,6 +51,8 @@ namespace
     FnDirect3DCreate9 o_Direct3DCreate9 = nullptr;
     FnCreateDevice o_CreateDevice = nullptr;
     FnReset o_Reset = nullptr;
+    using FnSetSamplerState = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, DWORD, D3DSAMPLERSTATETYPE, DWORD);
+    FnSetSamplerState o_SetSamplerState = nullptr;
 
     // ZRenderWintelD3D::Flip (__thiscall, no argument) and the offset of m_pSwapChain
     // in the object, read from the pattern.
@@ -153,7 +160,10 @@ namespace
         }
         o_Flip(engine, edx);
         if (g_state.device)
+        {
+            UiScale::EndFrame();
             Display::AfterFrame(engine);
+        }
     }
 
     HRESULT STDMETHODCALLTYPE h_Reset(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* parameters)
@@ -170,8 +180,41 @@ namespace
         return hr;
     }
 
+    // Anisotropic filtering: a texture seen at a grazing angle (floors, walls, roads) keeps
+    // its detail in the distance instead of turning to mush. Every linear minification
+    // filter the game asks for becomes anisotropic, at the level of the setting.
+    HRESULT STDMETHODCALLTYPE h_SetSamplerState(IDirect3DDevice9* device, DWORD sampler, D3DSAMPLERSTATETYPE type,
+                                                DWORD value)
+    {
+        const DWORD level = std::min<DWORD>(static_cast<DWORD>(std::max(0, Config::Get().anisotropy)),
+                                            g_state.maxAnisotropy);
+        if (level > 1)
+        {
+            if (type == D3DSAMP_MINFILTER && value == D3DTEXF_LINEAR)
+            {
+                if (!g_state.anisotropySeen)
+                    Log::Write("Anisotropic filtering x%lu applied to the game's textures", level);
+                g_state.anisotropySeen = true;
+                o_SetSamplerState(device, sampler, D3DSAMP_MAXANISOTROPY, level);
+                value = D3DTEXF_ANISOTROPIC;
+            }
+            else if (type == D3DSAMP_MAXANISOTROPY)
+                value = std::max(value, level);
+        }
+        return o_SetSamplerState(device, sampler, type, value);
+    }
+
     void HookDevice(IDirect3DDevice9* device)
     {
+        D3DCAPS9 caps{};
+        if (SUCCEEDED(device->GetDeviceCaps(&caps)))
+        {
+            g_state.maxAnisotropy = (caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC) ? caps.MaxAnisotropy : 1;
+            Log::Write("Anisotropic filtering: card up to x%lu, setting x%d", g_state.maxAnisotropy,
+                       Config::Get().anisotropy);
+        }
+        ReplaceInVtable(device, VT_DEVICE_SETSAMPLERSTATE, reinterpret_cast<void*>(&h_SetSamplerState),
+                        reinterpret_cast<void**>(&o_SetSamplerState), "Device::SetSamplerState");
         ReplaceInVtable(device, VT_DEVICE_RESET, reinterpret_cast<void*>(&h_Reset),
                         reinterpret_cast<void**>(&o_Reset), "Device::Reset");
     }

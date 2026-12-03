@@ -1,4 +1,5 @@
 #include "Screenshot.h"
+#include "UiScale.h"
 #include "Game.h"
 #include "Log.h"
 #include "Settings.h"
@@ -114,6 +115,7 @@ namespace
 
 void Screenshot::Request()
 {
+    UiScale::Probe();
     g_requested = true;
 }
 

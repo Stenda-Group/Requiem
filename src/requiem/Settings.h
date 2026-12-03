@@ -9,6 +9,12 @@ struct Settings
 
     // [Display]
     bool horPlus = true;           // Hor+ field of view on wide screens (otherwise the original Vert-)
+    float uiScale = 0.f;           // size of the game's own interface: 0 = from the screen height, 1 = original
+    bool nativeResolutionSet = false; // the screen's own resolution was given to the game on a first start
+    bool uiProbe = false;          // log the interface elements drawn with each screenshot; never saved
+
+    // [Graphics]
+    int anisotropy = 16;           // anisotropic filtering level (0 or 1 = the game's own filtering)
 
     // [Videos]
     std::string skipVideos;        // names without extension, comma-separated ("*": all of them)

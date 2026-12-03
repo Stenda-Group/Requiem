@@ -6,9 +6,11 @@
 // installing hooks is risky).
 #include "Display.h"
 #include "Game.h"
+#include "Input.h"
 #include "Log.h"
 #include "Render.h"
 #include "Settings.h"
+#include "UiScale.h"
 #include "Videos.h"
 
 #include <windows.h>
@@ -33,6 +35,8 @@ extern "C" __declspec(dllexport) void __cdecl RequiemStart()
         return;
     }
     Display::Install();
+    UiScale::Install();
+    Input::Install();
     Videos::Install();
 }
 

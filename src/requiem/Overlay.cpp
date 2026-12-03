@@ -1,16 +1,19 @@
 #include "Overlay.h"
 #include "Display.h"
 #include "Game.h"
+#include "Input.h"
 #include "Log.h"
 #include "Render.h"
 #include "Screenshot.h"
 #include "Settings.h"
+#include "UiScale.h"
 
 #include <imgui.h>
 #include <imgui_impl_dx9.h>
 #include <imgui_impl_win32.h>
 #include <windows.h>
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -147,7 +150,9 @@ namespace
             // Page Up / Page Down switch tabs (see Overlay::Draw): ImGui must not also use them
             // to move its navigation cursor to the bottom of the window.
             const bool tabKey = (message == WM_KEYDOWN || message == WM_KEYUP) && (w == VK_PRIOR || w == VK_NEXT);
-            if (!tabKey)
+            // The mouse comes from DirectInput (Input.cpp), not from Windows' cursor.
+            const bool mouse = message >= WM_MOUSEFIRST && message <= WM_MOUSELAST && Input::MouseSeen();
+            if (!tabKey && !mouse)
                 ImGui_ImplWin32_WndProcHandler(window, message, w, l);
             // While open, the menu keeps the keyboard for itself (except the key that closes it).
             if (IsInputMessage(message) && !(message == WM_KEYDOWN && static_cast<int>(w) == Config::Get().overlayKey))
@@ -406,6 +411,13 @@ namespace
             Row("Field of view", "Hor+ (× %.2f wider)", Display::HorPlusFactor());
         else
             Row("Field of view", "Original");
+        if (Config::Get().anisotropy > 1 && render.maxAnisotropy > 1)
+            Row("Texture filtering", "Anisotropic × %lu%s",
+                std::min<unsigned long>(Config::Get().anisotropy, render.maxAnisotropy),
+                render.anisotropySeen ? "" : " (not used yet)");
+        else
+            Row("Texture filtering", "The game's own");
+        Row("Game interface", "× %.2f%s", UiScale::Current(), Config::Get().uiScale > 0.f ? "" : " (automatic)");
 
         SectionTitle("Performance");
         ImGui::PushFont(g_fontTitle);
@@ -494,6 +506,41 @@ namespace
         }
         Note("Keeps the original 4:3 vertical view and widens the sides, instead of cropping the top "
              "and bottom of the image on wide screens.");
+
+        SectionTitle("Textures");
+        RowLabel("Anisotropic filtering");
+        static const int LEVELS[] = {0, 2, 4, 8, 16};
+        static const char* NAMES[] = {"Off (the game's own)", "x 2", "x 4", "x 8", "x 16"};
+        int level = 0;
+        for (int i = 0; i < 5; ++i)
+            if (settings.anisotropy >= LEVELS[i])
+                level = i;
+        ImGui::SetNextItemWidth(Em() * 12.f);
+        if (ImGui::Combo("##anisotropy", &level, NAMES, 5))
+            settings.anisotropy = LEVELS[level];
+        if (render.maxAnisotropy > 1)
+        {
+            ImGui::SameLine();
+            char limit[32];
+            sprintf_s(limit, "card: up to x %lu", render.maxAnisotropy);
+            Pill(limit, RED_SOFT);
+        }
+        Note("Keeps floors, walls and roads sharp in the distance instead of blurring them. Costs next to "
+             "nothing on a modern card.");
+
+        SectionTitle("Game interface");
+        RowLabel("Interface size");
+        ImGui::SetNextItemWidth(Em() * 12.f);
+        if (ImGui::SliderFloat("##uiscale", &settings.uiScale, 0.f, 3.f,
+                               settings.uiScale <= 0.f ? "Automatic" : "× %.2f"))
+            settings.uiScale = settings.uiScale < 0.5f ? (settings.uiScale < 0.25f ? 0.f : 0.5f) : settings.uiScale;
+        ImGui::SameLine();
+        char current[32];
+        sprintf_s(current, "× %.2f now", UiScale::Current());
+        Pill(current, RED_SOFT);
+        Note("The game draws its HUD, menus and texts in fixed pixels: tiny in 1440p or 4K. Automatic "
+             "follows the screen height (× 1 up to 1080p, × 2 in 4K). Applies at once; saved with "
+             "\"Save settings\".");
     }
 
     void TabVideos()
@@ -717,8 +764,8 @@ namespace
                                             Color(ImVec4(1.f, 1.f, 1.f, 0.06f)));
         ImGui::Dummy(ImVec2(0.f, em * 0.25f));
         KeyHint(KeyName(Config::Get().overlayKey).c_str(), "Close");
-        KeyHint("\xE2\x86\x90 \xE2\x86\x91 \xE2\x86\x92 \xE2\x86\x93", "Move"); // arrows
-        KeyHint("Space", "Select");
+        KeyHint("Mouse", "Point and click");
+        KeyHint("Wheel", "Scroll");
         KeyHint("Page Up / Down", "Switch tab");
 
         // Toast on the right: fades out over its last half second.
@@ -854,6 +901,11 @@ void Overlay::Draw(IDirect3DDevice9* device)
     {
         g_open = !g_open;
         Log::Write("Menu %s", g_open ? "opened" : "closed");
+        if (g_open)
+        {
+            const auto& render = Render::Get();
+            Input::PlaceMouse(render.width * 0.5f, render.height * 0.5f);
+        }
     }
     if (Pressed(settings.screenshotKey, g_screenshotKeyDown))
         Screenshot::Request();
@@ -869,13 +921,27 @@ void Overlay::Draw(IDirect3DDevice9* device)
 
     ImGui_ImplDX9_NewFrame();
     ImGui_ImplWin32_NewFrame();
+    // Requiem's own cursor, moved by the game's mouse while the menu is open: queued after
+    // the Win32 back end's, so it wins.
+    ImGuiIO& io = ImGui::GetIO();
+    const bool mouse = g_open && Input::MouseSeen();
+    io.MouseDrawCursor = mouse;
+    if (mouse)
+    {
+        const Input::Mouse m = Input::TakeMouse();
+        io.AddMousePosEvent(m.x, m.y);
+        for (int i = 0; i < 3; ++i)
+            io.AddMouseButtonEvent(i, m.buttons[i]);
+        if (m.wheel != 0.f)
+            io.AddMouseWheelEvent(0.f, m.wheel);
+    }
+    else if (!g_open)
+        io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
     ImGui::NewFrame();
     const float dt = std::min(ImGui::GetIO().DeltaTime, 0.1f);
     g_openAnim = std::clamp(g_openAnim + (g_open ? dt : -dt) / 0.22f, 0.f, 1.f);
     g_tabAnim = std::min(1.f, g_tabAnim + dt / 0.28f);
     g_toastTime = std::max(0.f, g_toastTime - dt);
-    // The mouse belongs to DirectInput (exclusive mode) until it is hooked: no cursor yet.
-    ImGui::GetIO().MouseDrawCursor = false;
 
     if (g_openAnim > 0.f)
         MainWindow(dt);

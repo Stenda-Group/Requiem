@@ -60,6 +60,8 @@ add_library(Requiem SHARED
     src/requiem/Screenshot.cpp
     src/requiem/Videos.cpp
     src/requiem/Display.cpp
+    src/requiem/UiScale.cpp
+    src/requiem/Input.cpp
     ${minhook_SOURCE_DIR}/src/buffer.c
     ${minhook_SOURCE_DIR}/src/hook.c
     ${minhook_SOURCE_DIR}/src/trampoline.c
@@ -77,7 +79,7 @@ target_include_directories(Requiem PRIVATE
     ${imgui_SOURCE_DIR}
     ${imgui_SOURCE_DIR}/backends
 )
-target_link_libraries(Requiem PRIVATE d3d9 user32 gdi32)
+target_link_libraries(Requiem PRIVATE d3d9 dxguid user32 gdi32)
 # Third-party sources keep their own warnings.
 set_source_files_properties(
     ${minhook_SOURCE_DIR}/src/buffer.c ${minhook_SOURCE_DIR}/src/hook.c

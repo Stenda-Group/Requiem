@@ -26,10 +26,17 @@ and an in-game menu, without touching a single game file.**
 - 🖥️ **Every modern resolution, in the game's own menu.** The 2006 engine only offers the sizes of its own table
   (four aspect ratios, often no 1920×1080). Requiem fills the *Options* menu with the modes your screen really
   offers — 1080p, 1440p, **4K**, **21:9** and **32:9** ultrawide — with the right label next to each.
+- 🔍 **The game's interface at modern resolutions.** The 2006 engine draws its HUD, menus and texts in fixed
+  pixels: tiny in 1440p, unreadable in 4K. Requiem enlarges every one of them — windows, texts, health and
+  disguise bars, compass, crosshair, weapon — anchored where the game put them (health bottom left, compass top
+  right, dialogs centred), and keeps the mouse clicks on target. Automatic (× 2 in 4K), or set by hand.
+- 🖥️ **The screen's own resolution from the first start.** The game starts at 800×600 or 1024×768; with Requiem it
+  switches once to your screen's resolution, as if you had chosen it in *Options*. Your later choices stand.
+- 🧱 **Anisotropic filtering × 16.** Floors, walls and roads stay sharp in the distance instead of blurring.
 - 📐 **Hor+ field of view.** The engine fixes the horizontal angle, so a wider screen crops the top and bottom of
   the image. Requiem keeps the original 4:3 vertical view and widens the sides instead.
-- 🎛️ **An in-game menu (F9).** A bar of tabs along the top of the screen, as in ZHMModSDK, with the game running
-  behind it — nothing is dimmed or blurred. The resolution can be changed and applied from there too.
+- 🎛️ **An in-game menu (F9), driven with the mouse.** A bar of tabs along the top of the screen, as in ZHMModSDK,
+  with the game running behind it — nothing is dimmed or blurred, and Hitman stays still while it is open.
 - ⏭️ **Skip the videos** at start-up, all of them or by name.
 - 🪟 **Keep running in the background** — the engine normally pauses as soon as it loses focus.
 - 📸 **Screenshots (F12)** of the final image, menu included, in `Requiem\screenshots\`.
@@ -45,16 +52,15 @@ and an in-game menu, without touching a single game file.**
 
 | Tab | What it shows |
 |---|---|
-| **Overview** | Game build (and whether Requiem knows it), graphics card, resolution and aspect ratio, display mode, field of view, frame rate with a frame-time graph |
-| **Display** | Resolution (the same list as the game's Options menu) with an *Apply* button, and the Hor+ switch |
+| **Overview** | Game build (and whether Requiem knows it), graphics card, resolution and aspect ratio, display mode, field of view, texture filtering, interface size, frame rate with a frame-time graph |
+| **Display** | Resolution (the same list as the game's Options menu) with an *Apply* button, the Hor+ switch, anisotropic filtering, and the size of the game's interface (applied at once) |
 | **Videos** | Skip every video, or a list of the ones to skip |
 | **Settings** | Menu and screenshot keys, frame counter, menu scale, background running |
 | **Console** | Requiem's log, live |
 | **About** | Credits and licences |
 
-The game reads the mouse through DirectInput in exclusive mode, so for now the menu is driven with the keyboard:
-**arrows** to move, **Space** to select, **Page Up / Page Down** to switch tabs. Mouse support will come with a
-DirectInput hook.
+Point and click with the **mouse**, scroll with the **wheel**; **Page Up / Page Down** switch tabs, and the arrows and
+**Space** still work. While the menu is open the game receives neither the mouse nor the keyboard.
 
 ## Installing
 
@@ -76,6 +82,9 @@ Everything is in `Requiem\requiem.ini`, written by the *Settings* tab; the log i
 |---|---|---|---|
 | `[Game]` | `run_in_background` | `0` | Keep the game running without focus |
 | `[Display]` | `hor_plus` | `1` | Hor+ field of view on wide screens |
+| `[Display]` | `ui_scale` | `0` | Size of the game's interface; `0` follows the screen height (× 1 up to 1080p, × 2 in 4K), otherwise 0.5 to 4 |
+| `[Display]` | `native_resolution_set` | `0` | Set to `1` once the screen's resolution has been given to the game; back to `0` to do it again |
+| `[Graphics]` | `anisotropy` | `16` | Anisotropic filtering level (2, 4, 8, 16); `0` keeps the game's own filtering |
 | `[Videos]` | `skip` | *(empty)* | `*` for every video, or names separated by commas |
 | `[Overlay]` | `key` | `120` (F9) | Virtual-key code that opens the menu |
 | `[Overlay]` | `show_fps` | `0` | Frame counter while the menu is closed |
@@ -98,6 +107,15 @@ The resolution itself stays where the game keeps it: `Resolution` in `HitmanBloo
   `ChangeResolution`, after the frame has gone out.
 - **Field of view.** A detour of `CreateFrustumFromCameraSpace` widens the horizontal angle by the screen's ratio
   to 4:3 — the 2D interface camera is left alone.
+- **Interface.** Every window, text and picture goes through `ZWINOBJ::CalcPosScale`, which turns a position in
+  screen pixels into the interface camera's space. Requiem enlarges each element around an anchor taken from its
+  window's place on screen (left, centre or right; top, centre or bottom), and moves the mouse's hit tests by the
+  inverse transform so that a click lands on what is drawn. The HUD's own sprites (`ZOSD`) keep their size in each
+  sprite, not in a matrix: Requiem enlarges that, and the draw buffer, which renders later, sees it.
+- **Mouse.** `IDirectInputDevice8::GetDeviceState` and `GetDeviceData` are hooked: while the menu is open, the
+  mouse's moves drive Requiem's cursor and the game gets an empty state.
+- **Textures.** `IDirect3DDevice9::SetSamplerState` turns every linear minification filter into an anisotropic
+  one.
 
 ## Game build
 
@@ -108,10 +126,10 @@ not apply to the Steam build, which is why Requiem only works with byte patterns
 ## Roadmap
 
 1. **Foundation** — loader, hooks, menu, pattern scanner. ✅
-2. **Widescreen and 4K** — every resolution ✅, Hor+ ✅, change from the menu ✅; next: HUD and menus scaled for
-   high resolutions (the game draws them in fixed pixels), borderless window, raw mouse input, controllers.
-3. **Graphics** — anti-aliasing, 16× anisotropic filtering, sharper shadows, draw distance and LOD, HD texture
-   replacement, depth buffer exposed to ReShade.
+2. **Widescreen and 4K** — every resolution ✅, Hor+ ✅, change from the menu ✅, HUD and menus scaled ✅, the
+   screen's resolution on first start ✅, mouse in the menu ✅; next: borderless window, controllers.
+3. **Graphics** — 16× anisotropic filtering ✅; next: HD texture replacement (dump, upscale, reload), anti-aliasing,
+   sharper shadows, draw distance and LOD, depth buffer exposed to ReShade.
 4. **Ray tracing (experimental)** — RTX Remix targets fixed-function DirectX 8/9 games and Blood Money uses
    shaders: to be tried, not promised.
 5. **Mod SDK** — mods as DLLs with engine events (mission start, frame, kill, detection), on ReHitman's engine

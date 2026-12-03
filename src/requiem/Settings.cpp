@@ -55,6 +55,10 @@ void Config::Load(const std::wstring& folder)
     Settings& s = g_settings;
     s.runInBackground = ReadInt(L"Game", L"run_in_background", s.runInBackground) != 0;
     s.horPlus = ReadInt(L"Display", L"hor_plus", s.horPlus) != 0;
+    s.uiScale = ReadFloat(L"Display", L"ui_scale", s.uiScale);
+    s.nativeResolutionSet = ReadInt(L"Display", L"native_resolution_set", s.nativeResolutionSet) != 0;
+    s.uiProbe = ReadInt(L"Display", L"ui_probe", s.uiProbe) != 0;
+    s.anisotropy = ReadInt(L"Graphics", L"anisotropy", s.anisotropy);
     s.skipVideos = ReadText(L"Videos", L"skip", s.skipVideos);
     s.overlayKey = ReadInt(L"Overlay", L"key", s.overlayKey);
     s.showFps = ReadInt(L"Overlay", L"show_fps", s.showFps) != 0;
@@ -78,6 +82,11 @@ void Config::Save()
     const Settings& s = g_settings;
     WriteValue(L"Game", L"run_in_background", s.runInBackground ? L"1" : L"0");
     WriteValue(L"Display", L"hor_plus", s.horPlus ? L"1" : L"0");
+    wchar_t uiScale[16];
+    swprintf_s(uiScale, L"%.2f", s.uiScale);
+    WriteValue(L"Display", L"ui_scale", uiScale);
+    WriteValue(L"Display", L"native_resolution_set", s.nativeResolutionSet ? L"1" : L"0");
+    WriteValue(L"Graphics", L"anisotropy", std::to_wstring(s.anisotropy));
     WriteValue(L"Videos", L"skip", Wide(s.skipVideos));
     WriteValue(L"Overlay", L"key", std::to_wstring(s.overlayKey));
     WriteValue(L"Overlay", L"show_fps", s.showFps ? L"1" : L"0");

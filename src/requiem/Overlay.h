@@ -5,8 +5,9 @@
 // when switching tabs. The game stays visible around them.
 //
 // The game reads mouse and keyboard through DirectInput, the mouse in exclusive
-// mode: for now the menu is driven with the keyboard (arrows, Space, Page Up /
-// Page Down for the tabs); the mouse will come with a DirectInput hook.
+// mode: Input.cpp takes the mouse's moves while the menu is open and the menu draws
+// its own cursor. The keyboard still works (arrows, Space, Page Up / Page Down for
+// the tabs).
 #pragma once
 #include <d3d9.h>
 

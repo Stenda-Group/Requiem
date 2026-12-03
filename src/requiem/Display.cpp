@@ -290,6 +290,57 @@ bool Display::Install()
     return all;
 }
 
+namespace
+{
+    // The desktop's resolution on the game's screen (the registry mode: not the one a
+    // fullscreen game may have switched to).
+    Display::Mode DesktopMode()
+    {
+        Display::Mode mode;
+        MONITORINFOEXW monitor{};
+        monitor.cbSize = sizeof(monitor);
+        const HWND window = Render::Get().window;
+        if (!GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY), &monitor))
+            return mode;
+        DEVMODEW dm{};
+        dm.dmSize = sizeof(dm);
+        if (EnumDisplaySettingsW(monitor.szDevice, ENUM_REGISTRY_SETTINGS, &dm))
+            mode = {dm.dmPelsWidth, dm.dmPelsHeight};
+        return mode;
+    }
+
+    // First start with Requiem: the game is given the screen's own resolution, once, as if
+    // it had been chosen in its Options menu (and saved to HitmanBloodMoney.ini). The game
+    // starts at 800x600 or 1024x768 otherwise. A later choice of the player is never undone.
+    void NativeResolutionOnce()
+    {
+        Settings& settings = Config::Get();
+        const auto& state = Render::Get();
+        if (settings.nativeResolutionSet || state.frames < 240)
+            return;
+        settings.nativeResolutionSet = true;
+        Config::Save();
+        const Display::Mode desktop = DesktopMode();
+        if (!desktop.width)
+            return;
+        if (desktop.width == state.width && desktop.height == state.height)
+        {
+            Log::Write("First start: already at the screen's resolution (%ux%u)", desktop.width, desktop.height);
+            return;
+        }
+        for (const auto& mode : g_modes)
+            if (mode.width == desktop.width && mode.height == desktop.height)
+            {
+                Log::Write("First start: screen resolution %ux%u given to the game (was %ux%u)", desktop.width,
+                           desktop.height, state.width, state.height);
+                g_request = mode;
+                g_requestPending = true;
+                return;
+            }
+        Log::Write("First start: the screen's resolution %ux%u is not in the list", desktop.width, desktop.height);
+    }
+}
+
 void Display::BeforeFrame(void* engine)
 {
     if (!engine || !Render::Get().device)
@@ -323,6 +374,7 @@ void Display::BeforeFrame(void* engine)
         std::memcpy(list, g_list, sizeof(g_list));
         LogList("Requiem list", g_list);
     }
+    NativeResolutionOnce();
 }
 
 void Display::AfterFrame(void* engine)

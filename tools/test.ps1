@@ -2,7 +2,7 @@
 # the last key of -Keys), closes the game, prints the log and converts the screenshot to PNG.
 #
 #   powershell -File tools\test.ps1 [-Frame 300] [-Timeout 60] [-Fullscreen] [-Menu] [-Resolution 3440x1440]
-#                                   [-Keys "12:DOWN 1:SPACE 3:F12"] [-Scene M00\M00_main.gms] [-Output <folder>]
+#                                   [-Keys "12:DOWN 1:SPACE 3:F12"] [-Scene M00\M00_main.gms] [-Set "Display.ui_scale=2"] [-Output <folder>]
 #
 # requiem.ini and HitmanBloodMoney.ini are put back as they were before the test.
 param(
@@ -14,6 +14,7 @@ param(
     [string]$Keys,         # "8:DOWN 0.4:SPACE 1:CLICK@290,290 …": seconds to wait, then a key or a click
                            # (coordinates in the game image); F12 takes the screenshot
     [string]$Scene,        # "M00\M00_main.gms": starts straight on this scene
+    [string]$Set,          # "Display.ui_scale=2 Display.ui_probe=1": other requiem.ini values for the test
     [string]$Output = "$PSScriptRoot\..\tests",
     [string]$Game = "C:\Program Files (x86)\Steam\steamapps\common\Hitman Blood Money"
 )
@@ -26,6 +27,8 @@ $screenshots = Join-Path $requiem 'screenshots'
 if (Get-Process HitmanBloodMoney -ErrorAction SilentlyContinue) { throw 'The game is already running: close it before the test.' }
 
 New-Item -ItemType Directory -Force $requiem, $Output | Out-Null
+# .NET (Image.Save) does not follow PowerShell's current folder: a full path.
+$Output = (Resolve-Path $Output).Path
 $iniBefore = if (Test-Path $ini) { [IO.File]::ReadAllBytes($ini) } else { $null }
 $existing = @(Get-ChildItem $screenshots -Filter *.bmp -ErrorAction SilentlyContinue | ForEach-Object FullName)
 
@@ -51,7 +54,17 @@ public static void Click(System.IntPtr window, int x, int y) {
     Point p; p.X = x; p.Y = y;
     ClientToScreen(window, ref p);
     SetCursorPos(p.X, p.Y);
-    System.Threading.Thread.Sleep(120);
+    // The game's cursor follows DirectInput's relative moves, not the Windows cursor:
+    // pushed into the top-left corner, then brought to (x, y) in small steps (the game accelerates large moves).
+    for (int i = 0; i < 20; ++i) { mouse_event(0x0001, -400, -400, 0, System.UIntPtr.Zero); System.Threading.Thread.Sleep(10); }
+    int dx = x, dy = y;
+    while (dx != 0 || dy != 0) {
+        int sx = System.Math.Max(-8, System.Math.Min(8, dx)), sy = System.Math.Max(-8, System.Math.Min(8, dy));
+        mouse_event(0x0001, sx, sy, 0, System.UIntPtr.Zero);
+        dx -= sx; dy -= sy;
+        System.Threading.Thread.Sleep(10);
+    }
+    System.Threading.Thread.Sleep(300);
     mouse_event(0x0002, 0, 0, 0, System.UIntPtr.Zero);
     System.Threading.Thread.Sleep(80);
     mouse_event(0x0004, 0, 0, 0, System.UIntPtr.Zero);
@@ -77,6 +90,14 @@ public static extern bool WritePrivateProfileString(string section, string key, 
 [Requiem.Ini]::WritePrivateProfileString('Videos', 'skip', '*', $ini) | Out-Null
 # -Menu: Requiem's menu is open on the screenshot.
 [Requiem.Ini]::WritePrivateProfileString('Overlay', 'open', $(if ($Menu) { '1' } else { '0' }), $ini) | Out-Null
+
+# The first-start switch to the screen's resolution would undo -Resolution.
+[Requiem.Ini]::WritePrivateProfileString('Display', 'native_resolution_set', '1', $ini) | Out-Null
+foreach ($pair in ($Set -split '\s+' | Where-Object { $_ })) {
+    $key, $value = $pair -split '=', 2
+    $section, $name = $key -split '\.', 2
+    [Requiem.Ini]::WritePrivateProfileString($section, $name, $value, $ini) | Out-Null
+}
 
 # Windowed test (no display mode change) unless -Fullscreen; HitmanBloodMoney.ini is put
 # back as it was afterwards.

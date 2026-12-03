@@ -26,6 +26,8 @@ namespace Render
         unsigned long long frames = 0;  // frames presented since start-up
         double fps = 0.0;
         double msPerFrame = 0.0;
+        unsigned long maxAnisotropy = 1; // the card's limit (D3DCAPS9)
+        bool anisotropySeen = false;     // the game has asked for a linear filter since start-up
     };
 
     bool Install();
