@@ -1,0 +1,3 @@
+LIBRARY nvCPL
+EXPORTS
+    NvCplGetDataInt
