@@ -7,6 +7,9 @@
 #include "Screenshot.h"
 #include "Settings.h"
 #include "UiScale.h"
+#include "Textures.h"
+#include "Player.h"
+#include "Actors.h"
 
 #include <imgui.h>
 #include <imgui_impl_dx9.h>
@@ -54,10 +57,12 @@ namespace
     float g_frameTimes[HISTORY] = {};
     int g_frameIndex = 0;
 
-    enum Tab { TAB_OVERVIEW, TAB_DISPLAY, TAB_VIDEOS, TAB_SETTINGS, TAB_CONSOLE, TAB_ABOUT, TAB_COUNT };
-    constexpr const char* TAB_NAMES[TAB_COUNT] = {"Overview", "Display", "Videos", "Settings", "Console", "About"};
+    enum Tab { TAB_OVERVIEW, TAB_PLAYER, TAB_ACTORS, TAB_DISPLAY, TAB_VIDEOS, TAB_SETTINGS, TAB_CONSOLE, TAB_ABOUT, TAB_COUNT };
+    constexpr const char* TAB_NAMES[TAB_COUNT] = {"Overview", "Player", "Actors", "Display", "Videos", "Settings", "Console", "About"};
     constexpr const char* TAB_DESCRIPTIONS[TAB_COUNT] = {
         "The game, the renderer and how fast it runs.",
+        "47 himself: god mode, invisibility, ammo, time, teleport.",
+        "Everyone in the mission: guards, civilians and targets.",
         "Resolution and field of view for modern screens.",
         "Cutscenes and intro videos.",
         "Requiem's own preferences.",
@@ -104,6 +109,11 @@ namespace
         return g_fontBody ? g_fontBody->FontSize : 17.f;
     }
 
+    int g_capturing = -1;        // index of the key binding waiting for a key, or -1
+    bool g_captureArmed = false; // every key released since the capture began
+    float g_noticeTime = 0.f;
+    std::string g_notice;
+
     void Toast(const char* text)
     {
         g_toast = text;
@@ -120,6 +130,10 @@ namespace
 
     std::string KeyName(int vk)
     {
+        if (vk == 0)
+            return "None";
+        if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9)
+            return "Num " + std::to_string(vk - VK_NUMPAD0);
         if (vk >= VK_F1 && vk <= VK_F24)
             return "F" + std::to_string(vk - VK_F1 + 1);
         char name[64] = {};
@@ -418,6 +432,15 @@ namespace
         else
             Row("Texture filtering", "The game's own");
         Row("Game interface", "× %.2f%s", UiScale::Current(), Config::Get().uiScale > 0.f ? "" : " (automatic)");
+        {
+            const Textures::Stats t = Textures::GetStats();
+            if (Config::Get().replaceTextures && t.available)
+                Row("HD textures", "%u in use (%.0f MB)%s", t.replaced, t.replacedMegabytes,
+                    t.overBudget ? ", budget reached" : "");
+            else
+                Row("HD textures", "%s", t.available ? "Off" : "None installed");
+        }
+        Row("Missions", "%s", Config::Get().unlockMissions ? "All unlocked" : "The profile's progress");
 
         SectionTitle("Performance");
         ImGui::PushFont(g_fontTitle);
@@ -527,6 +550,19 @@ namespace
         }
         Note("Keeps floors, walls and roads sharp in the distance instead of blurring them. Costs next to "
              "nothing on a modern card.");
+        ImGui::Checkbox("HD textures", &settings.replaceTextures);
+        {
+            const Textures::Stats t = Textures::GetStats();
+            ImGui::SameLine();
+            char text[96];
+            sprintf_s(text, "%u in use, %.0f MB, %u available", t.replaced, t.replacedMegabytes, t.available);
+            Pill(text, RED_SOFT);
+        }
+        Note("Pictures from Requiem\\textures\\replace (made by tools\\textures_hd.py) in place of the "
+             "game's own. Turning them off takes effect on the textures the game loads next.");
+        ImGui::Checkbox("Dump the textures the game uses", &settings.dumpTextures);
+        Note("Writes each texture once to Requiem\\textures\\dump, for tools\\textures_hd.py. "
+             "Takes effect the next time the game starts.");
 
         SectionTitle("Game interface");
         RowLabel("Interface size");
@@ -570,13 +606,245 @@ namespace
              "frame, as if it had been watched. Saved with \"Save settings\".");
     }
 
+    void TabPlayer()
+    {
+        Settings& settings = Config::Get();
+        if (!Player::Available())
+        {
+            Note("The game's cheat table was not found in this build: the player options are unavailable.");
+            return;
+        }
+        SectionTitle("47");
+        ImGui::Checkbox("God mode", &settings.godMode);
+        Note("Bullets, falls and explosions do not hurt.");
+        ImGui::Checkbox("Invisible", &settings.invisible);
+        Note("Guards and civilians never notice 47, whatever he does.");
+        ImGui::Checkbox("Infinite ammo", &settings.infiniteAmmo);
+        ImGui::SameLine(0.f, Em() * 2.f);
+        ImGui::Checkbox("No reloading", &settings.infiniteClip);
+        ImGui::Checkbox("Hide the HUD", &settings.hideHud);
+        Note("The game's interface disappears (health, compass, weapon): for screenshots. Off again at every start.");
+        ImGui::Checkbox("No clip", &settings.noclip);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(Em() * 9.f);
+        ImGui::SliderFloat("##noclipspeed", &settings.noclipSpeed, 50.f, 2000.f, "%.0f / s");
+        Note("Fly through walls: W/Z forward, S back, A/Q and D sideways, Space up, Ctrl down, Shift faster. "
+             "Off again at every start.");
+
+        SectionTitle("Time");
+        RowLabel("Game speed");
+        ImGui::SetNextItemWidth(Em() * 12.f);
+        if (ImGui::SliderFloat("##timescale", &settings.timeScale, 0.1f, 2.f, "x %.2f"))
+            Player::ApplyTimeScale();
+        ImGui::SameLine();
+        if (SecondaryButton("  Normal  "))
+        {
+            settings.timeScale = 1.f;
+            Player::ApplyTimeScale();
+        }
+        RowLabel("Slow-motion key");
+        ImGui::SetNextItemWidth(Em() * 12.f);
+        ImGui::SliderFloat("##slowmotion", &settings.slowMotion, 0.1f, 0.9f, "x %.2f");
+        Note("The slow-motion key switches between this speed and normal speed.");
+
+        SectionTitle("Actions");
+        const bool mission = Player::InMission();
+        ImGui::BeginDisabled(!mission);
+        if (SecondaryButton("  Give every weapon  "))
+            Player::Request(Player::Action::GiveAll);
+        ImGui::SameLine();
+        if (SecondaryButton("  Teleport where the camera looks  "))
+            Player::Request(Player::Action::Teleport);
+        ImGui::SameLine();
+        if (SecondaryButton("  Complete the mission  "))
+            Player::Request(Player::Action::CompleteLevel);
+        ImGui::EndDisabled();
+        Note(mission ? "Done at the start of the next frame, by the game's own cheat functions."
+                     : "Available once a mission is loaded.");
+        Note("Shortcut keys are set in the Settings tab. These options are saved with \"Save settings\".");
+    }
+
+    void* g_selectedActor = nullptr;
+    char g_actorFilter[64] = {};
+    bool g_actorsAliveOnly = false;
+    int g_actorsKind = -1; // -1: every kind
+
+    ImVec4 StateColor(int state)
+    {
+        switch (state)
+        {
+        case int(Actors::State::Dead): return RED_SOFT;
+        case int(Actors::State::Unconscious): return WARNING;
+        case int(Actors::State::Asleep): return ImVec4(0.55f, 0.65f, 0.95f, 1.f);
+        default: return GOOD;
+        }
+    }
+
+    bool Matches(const Actors::Info& a)
+    {
+        if (g_actorsAliveOnly && a.state == int(Actors::State::Dead))
+            return false;
+        if (g_actorsKind >= 0 && a.kind != g_actorsKind)
+            return false;
+        if (!g_actorFilter[0])
+            return true;
+        std::string name = a.name, filter = g_actorFilter;
+        for (char& c : name)
+            c = char(tolower(static_cast<unsigned char>(c)));
+        for (char& c : filter)
+            c = char(tolower(static_cast<unsigned char>(c)));
+        return name.find(filter) != std::string::npos;
+    }
+
+    void TabActors()
+    {
+        if (!Actors::Available())
+        {
+            Note("The game's actor class was not found in this build: actor management is unavailable.");
+            return;
+        }
+        std::vector<Actors::Info> all = Actors::Snapshot();
+        if (all.empty())
+        {
+            Note(Player::InMission() ? "Nobody else in this mission." : "Available once a mission is loaded.");
+            return;
+        }
+        std::sort(all.begin(), all.end(), [](const Actors::Info& a, const Actors::Info& b) {
+            return a.distance != b.distance ? a.distance < b.distance : strcmp(a.name, b.name) < 0;
+        });
+        int alive = 0, dead = 0, out = 0;
+        for (const Actors::Info& a : all)
+        {
+            if (a.state == int(Actors::State::Dead))
+                ++dead;
+            else if (a.state == int(Actors::State::Unconscious))
+                ++out;
+            else
+                ++alive;
+        }
+        Row("In the mission", "%d actors: %d standing, %d unconscious, %d dead", int(all.size()), alive, out, dead);
+
+        ImGui::SetNextItemWidth(Em() * 12.f);
+        ImGui::InputTextWithHint("##actorfilter", "Search a name", g_actorFilter, sizeof(g_actorFilter));
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(Em() * 10.f);
+        const char* preview = g_actorsKind < 0 ? "Every kind" : Actors::KindName(g_actorsKind);
+        if (ImGui::BeginCombo("##actorkind", preview))
+        {
+            if (ImGui::Selectable("Every kind", g_actorsKind < 0))
+                g_actorsKind = -1;
+            for (int k = 0; k <= 6; ++k)
+                if (ImGui::Selectable(Actors::KindName(k), g_actorsKind == k))
+                    g_actorsKind = k;
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        ImGui::Checkbox("Hide the dead", &g_actorsAliveOnly);
+
+        const Actors::Info* selected = nullptr;
+        const float tableHeight = Em() * 16.f;
+        if (ImGui::BeginTable("##actors", 5,
+                              ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV |
+                                  ImGuiTableFlags_SizingStretchProp,
+                              ImVec2(0.f, tableHeight)))
+        {
+            ImGui::TableSetupScrollFreeze(0, 1);
+            ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 3.f);
+            ImGui::TableSetupColumn("Kind", ImGuiTableColumnFlags_WidthStretch, 1.6f);
+            ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthStretch, 1.6f);
+            ImGui::TableSetupColumn("Health", ImGuiTableColumnFlags_WidthStretch, 1.f);
+            ImGui::TableSetupColumn("Distance", ImGuiTableColumnFlags_WidthStretch, 1.f);
+            ImGui::TableHeadersRow();
+            for (const Actors::Info& a : all)
+            {
+                if (a.actor == g_selectedActor)
+                    selected = &a;
+                if (!Matches(a))
+                    continue;
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::PushID(a.actor);
+                if (ImGui::Selectable(a.ShortName()[0] ? a.ShortName() : "(no name)", a.actor == g_selectedActor,
+                                      ImGuiSelectableFlags_SpanAllColumns))
+                    g_selectedActor = a.actor;
+                ImGui::PopID();
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(Actors::KindName(a.kind));
+                ImGui::TableNextColumn();
+                ImGui::TextColored(StateColor(a.state), "%s", Actors::StateName(a.state));
+                ImGui::TableNextColumn();
+                ImGui::Text("%.0f %%", a.health * 100.f);
+                ImGui::TableNextColumn();
+                if (a.distance > 0.f)
+                    ImGui::Text("%.1f m", a.distance);
+                else
+                    ImGui::TextDisabled("-");
+            }
+            ImGui::EndTable();
+        }
+
+        SectionTitle(selected ? (selected->ShortName()[0] ? selected->ShortName() : "(no name)") : "Selected actor");
+        if (!selected)
+        {
+            Note("Click an actor in the list.");
+            return;
+        }
+        Row("Kind", "%s", Actors::KindName(selected->kind));
+        Row("In the level", "%s", selected->name);
+        Row("State", "%s, health %.0f %%", Actors::StateName(selected->state), selected->health * 100.f);
+        Row("Position", "%.1f, %.1f, %.1f m (%.1f m away)", selected->pos[0] / 100.f, selected->pos[1] / 100.f,
+            selected->pos[2] / 100.f, selected->distance);
+        const bool mission = Player::InMission();
+        const bool standing = selected->state == int(Actors::State::Awake) || selected->state == int(Actors::State::Asleep);
+        ImGui::BeginDisabled(!mission || selected->state == int(Actors::State::Dead));
+        if (SecondaryButton("  Kill  "))
+            Actors::Request(selected->actor, Actors::Action::Kill);
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!mission || !standing);
+        if (SecondaryButton("  Knock out  "))
+            Actors::Request(selected->actor, Actors::Action::KnockOut);
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!mission);
+        if (SecondaryButton("  Bring to 47  "))
+            Actors::Request(selected->actor, Actors::Action::BringToPlayer);
+        ImGui::SameLine();
+        if (SecondaryButton("  Go to this actor  "))
+            Actors::Request(selected->actor, Actors::Action::GoTo);
+        ImGui::EndDisabled();
+        Note("Done at the start of the next frame, by the actor's own functions.");
+    }
+
+    void KeyBindings()
+    {
+        Settings& settings = Config::Get();
+        int count = 0;
+        const KeyBinding* bindings = Config::Bindings(count);
+        for (int i = 0; i < count; ++i)
+        {
+            RowLabel(bindings[i].label);
+            ImGui::PushID(i);
+            const bool waiting = g_capturing == i;
+            const std::string text = waiting ? "Press a key..." : KeyName(settings.*bindings[i].key);
+            if (SecondaryButton(("  " + text + "  ").c_str()) && !waiting)
+            {
+                g_capturing = i;
+                g_captureArmed = false;
+            }
+            ImGui::PopID();
+        }
+        Note("Click a key, then press the new one. Escape cancels, Backspace removes the key.");
+    }
+
     void TabSettings()
     {
         Settings& settings = Config::Get();
 
+        SectionTitle("Keys");
+        KeyBindings();
+
         SectionTitle("Menu");
-        Row("Open / close", "%s", KeyName(settings.overlayKey).c_str());
-        Row("Screenshot", "%s", KeyName(settings.screenshotKey).c_str());
         ImGui::Checkbox("Frame counter while the menu is closed", &settings.showFps);
         RowLabel("Menu scale");
         ImGui::SetNextItemWidth(Em() * 12.f);
@@ -588,6 +856,9 @@ namespace
         if (ImGui::Checkbox("Keep running in the background", &settings.runInBackground))
             Game::RunInBackground(settings.runInBackground);
         Note("By default the game pauses as soon as its window loses focus.");
+        ImGui::Checkbox("Unlock every mission", &settings.unlockMissions);
+        Note("The mission list shows all thirteen missions, whatever the profile has completed. "
+             "Nothing is written to the profile. Takes effect the next time the list opens.");
 
         ImGui::Dummy(ImVec2(0.f, Em() * 0.4f));
         if (PrimaryButton("  Save settings  "))
@@ -819,6 +1090,8 @@ namespace
         switch (g_tab)
         {
         case TAB_OVERVIEW: TabOverview(); break;
+        case TAB_PLAYER: TabPlayer(); break;
+        case TAB_ACTORS: TabActors(); break;
         case TAB_DISPLAY: TabDisplay(); break;
         case TAB_VIDEOS: TabVideos(); break;
         case TAB_SETTINGS: TabSettings(); break;
@@ -859,6 +1132,63 @@ namespace
         }
         ImGui::End();
         ImGui::PopStyleVar(2);
+    }
+
+    // A key being captured for a binding: the first key pressed once every key is up.
+    void CaptureKey()
+    {
+        if (g_capturing < 0)
+            return;
+        int count = 0;
+        const KeyBinding* bindings = Config::Bindings(count);
+        bool anyDown = false;
+        int pressed = 0;
+        for (int vk = 0x08; vk <= 0xFE; ++vk)
+        {
+            if (vk >= VK_SHIFT && vk <= VK_MENU)
+                continue; // the left/right variants are reported instead
+            if (GetAsyncKeyState(vk) & 0x8000)
+            {
+                anyDown = true;
+                if (!pressed)
+                    pressed = vk;
+            }
+        }
+        if (!g_captureArmed)
+        {
+            g_captureArmed = !anyDown;
+            return;
+        }
+        if (!pressed)
+            return;
+        if (pressed == VK_BACK || pressed == VK_DELETE)
+            Config::Get().*bindings[g_capturing].key = 0;
+        else if (pressed != VK_ESCAPE)
+            Config::Get().*bindings[g_capturing].key = pressed;
+        g_capturing = -1;
+        g_overlayKeyDown = g_screenshotKeyDown = true; // no toggle from the key just captured
+    }
+
+    // A short line at the top of the screen while the menu is closed (shortcut keys).
+    void NoticeLine()
+    {
+        if (g_noticeTime <= 0.f)
+            return;
+        const ImVec2 display = ImGui::GetIO().DisplaySize;
+        const ImVec2 size = ImGui::CalcTextSize(g_notice.c_str());
+        const float pad = Em() * 0.7f;
+        const float alpha = std::min(1.f, g_noticeTime * 2.f);
+        ImGui::SetNextWindowPos(ImVec2((display.x - size.x) * 0.5f - pad, Em() * 2.f));
+        ImGui::SetNextWindowBgAlpha(0.75f * alpha);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad * 0.6f));
+        ImGui::Begin("##notice", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_AlwaysAutoResize |
+                         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 1.f, 1.f, alpha));
+        ImGui::TextUnformatted(g_notice.c_str());
+        ImGui::PopStyleColor();
+        ImGui::End();
+        ImGui::PopStyleVar();
     }
 
     void FpsCounter()
@@ -916,7 +1246,8 @@ void Overlay::Draw(IDirect3DDevice9* device)
     if (g_open && nextTab)
         SelectTab(g_tab + 1);
 
-    if (!g_open && g_openAnim <= 0.f && !settings.showFps)
+    CaptureKey();
+    if (!g_open && g_openAnim <= 0.f && !settings.showFps && g_noticeTime <= 0.f)
         return;
 
     ImGui_ImplDX9_NewFrame();
@@ -942,11 +1273,16 @@ void Overlay::Draw(IDirect3DDevice9* device)
     g_openAnim = std::clamp(g_openAnim + (g_open ? dt : -dt) / 0.22f, 0.f, 1.f);
     g_tabAnim = std::min(1.f, g_tabAnim + dt / 0.28f);
     g_toastTime = std::max(0.f, g_toastTime - dt);
+    g_noticeTime = std::max(0.f, g_noticeTime - dt);
 
     if (g_openAnim > 0.f)
         MainWindow(dt);
     else
-        FpsCounter();
+    {
+        if (settings.showFps)
+            FpsCounter();
+        NoticeLine();
+    }
     ImGui::EndFrame();
     ImGui::Render();
 
@@ -967,6 +1303,19 @@ void Overlay::AfterReset()
 {
     if (g_ready)
         ImGui_ImplDX9_CreateDeviceObjects();
+}
+
+void Overlay::Notify(const char* text)
+{
+    g_notice = text;
+    g_noticeTime = 1.8f;
+    if (g_open)
+        Toast(text);
+}
+
+bool Overlay::CapturingKey()
+{
+    return g_capturing >= 0;
 }
 
 bool Overlay::IsOpen()

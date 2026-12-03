@@ -17,4 +17,10 @@ namespace Overlay
     void BeforeReset();
     void AfterReset();
     bool IsOpen();
+
+    // A short message at the top of the screen, menu open or closed.
+    void Notify(const char* text);
+
+    // A key binding of the Settings tab is waiting for its key.
+    bool CapturingKey();
 }

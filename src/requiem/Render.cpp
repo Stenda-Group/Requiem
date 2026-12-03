@@ -1,4 +1,7 @@
 #include "Render.h"
+#include "Textures.h"
+#include "Player.h"
+#include "Actors.h"
 #include "Display.h"
 #include "Log.h"
 #include "Overlay.h"
@@ -41,6 +44,7 @@ namespace
     // Vtable indices (declaration order in d3d9.h).
     constexpr int VT_D3D9_CREATEDEVICE = 16;
     constexpr int VT_DEVICE_RESET = 16;
+    constexpr int VT_DEVICE_SETTEXTURE = 65;
     constexpr int VT_DEVICE_SETSAMPLERSTATE = 69;
 
     using FnDirect3DCreate9 = IDirect3D9*(WINAPI*)(UINT);
@@ -53,6 +57,8 @@ namespace
     FnReset o_Reset = nullptr;
     using FnSetSamplerState = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, DWORD, D3DSAMPLERSTATETYPE, DWORD);
     FnSetSamplerState o_SetSamplerState = nullptr;
+    using FnSetTexture = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, DWORD, IDirect3DBaseTexture9*);
+    FnSetTexture o_SetTexture = nullptr;
 
     // ZRenderWintelD3D::Flip (__thiscall, no argument) and the offset of m_pSwapChain
     // in the object, read from the pattern.
@@ -151,6 +157,8 @@ namespace
                 g_state.width = pp.BackBufferWidth;
                 g_state.height = pp.BackBufferHeight;
             }
+            Player::Frame();
+            Actors::Frame();
             Display::BeforeFrame(engine);
             IDirect3DSurface9* backBuffer = nullptr;
             chain->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &backBuffer);
@@ -204,6 +212,13 @@ namespace
         return o_SetSamplerState(device, sampler, type, value);
     }
 
+    // HD textures: the game's texture is swapped for its replacement, if there is one
+    // (Textures.cpp identifies each texture once, by the hash of its pixels).
+    HRESULT STDMETHODCALLTYPE h_SetTexture(IDirect3DDevice9* device, DWORD stage, IDirect3DBaseTexture9* texture)
+    {
+        return o_SetTexture(device, stage, Textures::Substitute(texture));
+    }
+
     void HookDevice(IDirect3DDevice9* device)
     {
         D3DCAPS9 caps{};
@@ -215,6 +230,8 @@ namespace
         }
         ReplaceInVtable(device, VT_DEVICE_SETSAMPLERSTATE, reinterpret_cast<void*>(&h_SetSamplerState),
                         reinterpret_cast<void**>(&o_SetSamplerState), "Device::SetSamplerState");
+        ReplaceInVtable(device, VT_DEVICE_SETTEXTURE, reinterpret_cast<void*>(&h_SetTexture),
+                        reinterpret_cast<void**>(&o_SetTexture), "Device::SetTexture");
         ReplaceInVtable(device, VT_DEVICE_RESET, reinterpret_cast<void*>(&h_Reset),
                         reinterpret_cast<void**>(&o_Reset), "Device::Reset");
     }

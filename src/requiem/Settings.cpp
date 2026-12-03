@@ -47,6 +47,28 @@ namespace
     }
 }
 
+namespace
+{
+    const KeyBinding BINDINGS[] = {
+        {L"Overlay", L"key", "Open / close the menu", &Settings::overlayKey},
+        {L"Screenshot", L"key", "Screenshot", &Settings::screenshotKey},
+        {L"Keys", L"god_mode", "God mode", &Settings::keyGodMode},
+        {L"Keys", L"invisible", "Invisible", &Settings::keyInvisible},
+        {L"Keys", L"infinite_ammo", "Infinite ammo", &Settings::keyInfiniteAmmo},
+        {L"Keys", L"teleport", "Teleport where the camera looks", &Settings::keyTeleport},
+        {L"Keys", L"slow_motion", "Slow motion", &Settings::keySlowMotion},
+        {L"Keys", L"give_all", "Give every weapon", &Settings::keyGiveAll},
+        {L"Keys", L"noclip", "No clip", &Settings::keyNoclip},
+        {L"Keys", L"hide_hud", "Hide the HUD", &Settings::keyHideHud},
+    };
+}
+
+const KeyBinding* Config::Bindings(int& count)
+{
+    count = static_cast<int>(sizeof(BINDINGS) / sizeof(BINDINGS[0]));
+    return BINDINGS;
+}
+
 void Config::Load(const std::wstring& folder)
 {
     g_path = folder + L"\\requiem.ini";
@@ -54,12 +76,25 @@ void Config::Load(const std::wstring& folder)
 
     Settings& s = g_settings;
     s.runInBackground = ReadInt(L"Game", L"run_in_background", s.runInBackground) != 0;
+    s.unlockMissions = ReadInt(L"Game", L"unlock_missions", s.unlockMissions) != 0;
     s.horPlus = ReadInt(L"Display", L"hor_plus", s.horPlus) != 0;
     s.uiScale = ReadFloat(L"Display", L"ui_scale", s.uiScale);
     s.nativeResolutionSet = ReadInt(L"Display", L"native_resolution_set", s.nativeResolutionSet) != 0;
     s.uiProbe = ReadInt(L"Display", L"ui_probe", s.uiProbe) != 0;
     s.anisotropy = ReadInt(L"Graphics", L"anisotropy", s.anisotropy);
+    s.replaceTextures = ReadInt(L"Textures", L"replace", s.replaceTextures) != 0;
+    s.dumpTextures = ReadInt(L"Textures", L"dump", s.dumpTextures) != 0;
+    s.textureBudget = ReadInt(L"Textures", L"budget_mb", s.textureBudget);
     s.skipVideos = ReadText(L"Videos", L"skip", s.skipVideos);
+    s.godMode = ReadInt(L"Player", L"god_mode", s.godMode) != 0;
+    s.invisible = ReadInt(L"Player", L"invisible", s.invisible) != 0;
+    s.infiniteAmmo = ReadInt(L"Player", L"infinite_ammo", s.infiniteAmmo) != 0;
+    s.infiniteClip = ReadInt(L"Player", L"infinite_clip", s.infiniteClip) != 0;
+    s.timeScale = ReadFloat(L"Player", L"time_scale", s.timeScale);
+    s.slowMotion = ReadFloat(L"Player", L"slow_motion", s.slowMotion);
+    s.noclipSpeed = ReadFloat(L"Player", L"noclip_speed", s.noclipSpeed);
+    for (const KeyBinding& b : BINDINGS)
+        s.*b.key = ReadInt(b.section, b.name, s.*b.key);
     s.overlayKey = ReadInt(L"Overlay", L"key", s.overlayKey);
     s.showFps = ReadInt(L"Overlay", L"show_fps", s.showFps) != 0;
     s.overlayScale = ReadFloat(L"Overlay", L"scale", s.overlayScale);
@@ -81,13 +116,30 @@ void Config::Save()
 {
     const Settings& s = g_settings;
     WriteValue(L"Game", L"run_in_background", s.runInBackground ? L"1" : L"0");
+    WriteValue(L"Game", L"unlock_missions", s.unlockMissions ? L"1" : L"0");
     WriteValue(L"Display", L"hor_plus", s.horPlus ? L"1" : L"0");
     wchar_t uiScale[16];
     swprintf_s(uiScale, L"%.2f", s.uiScale);
     WriteValue(L"Display", L"ui_scale", uiScale);
     WriteValue(L"Display", L"native_resolution_set", s.nativeResolutionSet ? L"1" : L"0");
     WriteValue(L"Graphics", L"anisotropy", std::to_wstring(s.anisotropy));
+    WriteValue(L"Textures", L"replace", s.replaceTextures ? L"1" : L"0");
+    WriteValue(L"Textures", L"dump", s.dumpTextures ? L"1" : L"0");
+    WriteValue(L"Textures", L"budget_mb", std::to_wstring(s.textureBudget));
     WriteValue(L"Videos", L"skip", Wide(s.skipVideos));
+    WriteValue(L"Player", L"god_mode", s.godMode ? L"1" : L"0");
+    WriteValue(L"Player", L"invisible", s.invisible ? L"1" : L"0");
+    WriteValue(L"Player", L"infinite_ammo", s.infiniteAmmo ? L"1" : L"0");
+    WriteValue(L"Player", L"infinite_clip", s.infiniteClip ? L"1" : L"0");
+    wchar_t number[16];
+    swprintf_s(number, L"%.2f", s.timeScale);
+    WriteValue(L"Player", L"time_scale", number);
+    swprintf_s(number, L"%.2f", s.slowMotion);
+    WriteValue(L"Player", L"slow_motion", number);
+    swprintf_s(number, L"%.0f", s.noclipSpeed);
+    WriteValue(L"Player", L"noclip_speed", number);
+    for (const KeyBinding& b : BINDINGS)
+        WriteValue(b.section, b.name, std::to_wstring(s.*b.key));
     WriteValue(L"Overlay", L"key", std::to_wstring(s.overlayKey));
     WriteValue(L"Overlay", L"show_fps", s.showFps ? L"1" : L"0");
     wchar_t scale[32];

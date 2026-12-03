@@ -1,0 +1,69 @@
+// The people of a mission (guards, civilians, targets…), listed and acted upon from the menu.
+//
+// Every one of them is a ZHM3Actor built by a single constructor and freed by a single
+// destructor: Requiem hooks both and keeps the set of live actors, so nothing walks the
+// engine's own reference tables. What the menu shows is read from the actor itself:
+//
+//  - name: its geometry's name (ZBaseGeom::m_Name);
+//  - kind: ZHM3Actor::m_eCharacterType (civilian, guard, VIP, target…);
+//  - state: ZActor::m_ActorState (dead, awake, unconscious, asleep);
+//  - health: m_fHitpoints / m_fStartingHitpoints;
+//  - position: its geometry's matrix and position.
+//
+// The actions (kill, knock out, bring to 47, go to the actor) call the actor's own virtual
+// functions on the game's thread, at the start of the next frame.
+#pragma once
+
+#include <cstdint>
+#include <vector>
+
+namespace Actors
+{
+    bool Install();
+
+    // Called every frame on the game's thread: runs the pending actions.
+    void Frame();
+
+    enum class Kind : int
+    {
+        Civilian = 0,
+        Guard = 1,
+        Vip = 2,
+        Target = 3,
+        Animal = 4,
+        Police = 5,
+        OptionalTarget = 6,
+    };
+
+    enum class State : int
+    {
+        Dead = 0,
+        Awake = 1,
+        Unconscious = 2,
+        Asleep = 3,
+    };
+
+    struct Info
+    {
+        void* actor = nullptr;
+        char name[96] = {};    // "Characters!Guards!Outside!1_Sentries!Guard_ReceptionEntry"
+        int shortStart = 0;    // where the last part begins: "Guard_ReceptionEntry"
+        const char* ShortName() const { return name + shortStart; }
+        int kind = 0;
+        int state = 1;
+        float health = 1.f;   // 0..1
+        float pos[3] = {};
+        float distance = 0.f; // from 47, in metres (0 when no mission is loaded)
+    };
+
+    // Copy of every live actor, read now. Unreadable entries are skipped.
+    std::vector<Info> Snapshot();
+
+    bool Available();
+
+    const char* KindName(int kind);
+    const char* StateName(int state);
+
+    enum class Action { Kill, KnockOut, BringToPlayer, GoTo };
+    void Request(void* actor, Action action);
+}

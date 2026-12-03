@@ -6,6 +6,7 @@ struct Settings
 {
     // [Game]
     bool runInBackground = false;  // the game keeps running when its window loses focus
+    bool unlockMissions = false;   // every mission in the mission list, whatever the profile has completed
 
     // [Display]
     bool horPlus = true;           // Hor+ field of view on wide screens (otherwise the original Vert-)
@@ -15,6 +16,32 @@ struct Settings
 
     // [Graphics]
     int anisotropy = 16;           // anisotropic filtering level (0 or 1 = the game's own filtering)
+
+    // [Textures]
+    bool replaceTextures = true;   // bind Requiem\textures\replace\<hash>.dds in place of the game's texture
+    int textureBudget = 768;       // MB of replacements at most (the game has 2 GB of address space)
+    bool dumpTextures = false;     // write every texture the game binds to Requiem\textures\dump
+
+    // [Player] (taken from the game's own cheat menu)
+    bool godMode = false;
+    bool invisible = false;        // guards and civilians never notice 47
+    bool infiniteAmmo = false;
+    bool infiniteClip = false;     // no reloading
+    float timeScale = 1.f;         // speed of the game (1 = normal)
+    float slowMotion = 0.3f;       // speed of the slow-motion key
+    bool noclip = false;           // fly through walls (never saved: off at every start)
+    bool hideHud = false;          // the game's HUD hidden, for screenshots (never saved)
+    float noclipSpeed = 400.f;     // units per second (Shift: three times faster)
+
+    // [Keys] (Windows virtual-key codes, 0 = none)
+    int keyGodMode = 0x61;         // numeric keypad 1
+    int keyInvisible = 0x62;       // 2
+    int keyInfiniteAmmo = 0x63;    // 3
+    int keyTeleport = 0x64;        // 4: where the camera looks
+    int keySlowMotion = 0x65;      // 5
+    int keyGiveAll = 0x66;         // 6
+    int keyNoclip = 0x67;          // 7
+    int keyHideHud = 0x68;         // 8
 
     // [Videos]
     std::string skipVideos;        // names without extension, comma-separated ("*": all of them)
@@ -30,8 +57,18 @@ struct Settings
     int autoScreenshotFrame = 0;   // > 0: take frame number N once (automated tests)
 };
 
+// A key of the settings, for the menu that sets them.
+struct KeyBinding
+{
+    const wchar_t* section;
+    const wchar_t* name;  // in requiem.ini
+    const char* label;    // in the menu
+    int Settings::* key;
+};
+
 namespace Config
 {
+    const KeyBinding* Bindings(int& count);
     void Load(const std::wstring& folder);
     Settings& Get();
     void Save();

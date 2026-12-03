@@ -1,8 +1,8 @@
-# Automated Requiem test: starts the game, waits for the screenshot of frame N (or for
+﻿# Automated Requiem test: starts the game, waits for the screenshot of frame N (or for
 # the last key of -Keys), closes the game, prints the log and converts the screenshot to PNG.
 #
 #   powershell -File tools\test.ps1 [-Frame 300] [-Timeout 60] [-Fullscreen] [-Menu] [-Resolution 3440x1440]
-#                                   [-Keys "12:DOWN 1:SPACE 3:F12"] [-Scene M00\M00_main.gms] [-Set "Display.ui_scale=2"] [-Output <folder>]
+#                                   [-Keys "12:DOWN 1:SPACE 3:NUM7 1:W*2.5 3:F12"]  (W*2.5: W held 2.5 s) [-Scene M00\M00_main.gms] [-Set "Display.ui_scale=2"] [-Output <folder>]
 #
 # requiem.ini and HitmanBloodMoney.ini are put back as they were before the test.
 param(
@@ -70,11 +70,13 @@ public static void Click(System.IntPtr window, int x, int y) {
     mouse_event(0x0004, 0, 0, 0, System.UIntPtr.Zero);
 }
 // DirectInput reads the scan code: both are sent.
-public static void Key(byte vk) {
+public static void Key(byte vk) { Hold(vk, 60); }
+// The key held down for "ms" milliseconds.
+public static void Hold(byte vk, int ms) {
     byte scan = (byte)MapVirtualKey(vk, 0);
     uint extended = (vk == 0x25 || vk == 0x26 || vk == 0x27 || vk == 0x28 || vk == 0x21 || vk == 0x22) ? 1u : 0u;
     keybd_event(vk, scan, extended, System.UIntPtr.Zero);
-    System.Threading.Thread.Sleep(60);
+    System.Threading.Thread.Sleep(ms);
     keybd_event(vk, scan, extended | 2u, System.UIntPtr.Zero);
 }
 '@
@@ -121,7 +123,9 @@ try {
     $seen = $false
     if ($Keys) {
         $codes = @{ UP = 0x26; DOWN = 0x28; LEFT = 0x25; RIGHT = 0x27; RETURN = 0x0D; ESCAPE = 0x1B; SPACE = 0x20;
-                    PGUP = 0x21; PGDN = 0x22; F9 = 0x78; F12 = 0x7B }
+                    PGUP = 0x21; PGDN = 0x22; F9 = 0x78; F12 = 0x7B; SHIFT = 0x10; CONTROL = 0x11 }
+        foreach ($n in 0..9) { $codes["NUM$n"] = 0x60 + $n }
+        foreach ($c in [char[]]'ABCDEFGHIJKLMNOPQRSTUVWXYZ') { $codes["$c"] = [int]$c }
         while (-not (Get-Process HitmanBloodMoney -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
         $seen = $true
         foreach ($step in ($Keys -split '\s+' | Where-Object { $_ })) {
@@ -136,6 +140,7 @@ try {
                 Start-Sleep -Milliseconds 150
             }
             if ($name -match '^CLICK@(\d+),(\d+)$') { [Requiem.Input]::Click($window, [int]$Matches[1], [int]$Matches[2]) }
+            elseif ($name -match '^(\w+)\*([\d.]+)$') { [Requiem.Input]::Hold([byte]$codes[$Matches[1].ToUpper()], [int]([double]$Matches[2] * 1000)) }
             else { [Requiem.Input]::Key([byte]$codes[$name.ToUpper()]) }
         }
     }
