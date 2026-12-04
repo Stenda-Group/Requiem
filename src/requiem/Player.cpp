@@ -1,4 +1,5 @@
 #include "Player.h"
+#include "Actors.h"
 #include "FreeCam.h"
 #include "Game.h"
 #include "Log.h"
@@ -33,14 +34,6 @@ namespace
         FnCheat giveAll = nullptr;
         FnCheat completeLevel = nullptr;
         FnCheat beamHere = nullptr;
-        // The difficulty's settings (ZHM3GameData::GetDifficultySettings reads them): the
-        // object and the difficulty in the game data, the size of one difficulty's block and
-        // where it starts, and FallingDamageMultiplier in it.
-        uint32_t difficultySettings = 0;
-        uint32_t difficultyIndex = 0;
-        uint32_t difficultyBlock = 0;
-        uint32_t difficultyFirst = 0;
-        uint32_t fallDamage = 0;
     } g;
 
     bool g_available = false;
@@ -217,6 +210,15 @@ namespace
             t.done = Config::Get().playerTestNoclip.empty() ||
                      sscanf_s(Config::Get().playerTestNoclip.c_str(), "%u:%f", &t.seconds, &t.up) != 2;
         }
+        // After the test: 47's health, once a second for eight seconds (the fall).
+        if (t.done && t.startedAt && hitman && GetTickCount() - t.startedAt < 12000 &&
+            GetTickCount() - t.lastLog >= 1000)
+        {
+            t.lastLog = GetTickCount();
+            Actors::Info self;
+            if (Actors::ReadOne(hitman, self))
+                Log::Write("No clip test: health %.0f %%", self.health * 100.f);
+        }
         if (t.done || !hitman)
             return false;
         const DWORD now = GetTickCount();
@@ -228,7 +230,7 @@ namespace
             t.startedAt = now;
             Log::Write("No clip test: on, rising %.0f a second", t.up);
         }
-        if (t.on && now - t.startedAt > 4000)
+        if (t.on && now - t.startedAt > 9000)
         {
             t.done = true;
             t.on = false;
@@ -239,46 +241,22 @@ namespace
     }
 
     // No fall damage while no clip is on, nor for ten seconds after it goes off: 47 falls
-    // from where he flew to. The game reads FallingDamageMultiplier from the difficulty's
-    // settings at every fall; it is put back as it was afterwards.
-    float* FallDamage()
-    {
-        uint8_t* data = g.gameData ? *g.gameData : nullptr;
-        if (!data || !g.fallDamage)
-            return nullptr;
-        uint8_t* settings = *reinterpret_cast<uint8_t**>(data + g.difficultySettings);
-        const uint32_t difficulty = *reinterpret_cast<uint32_t*>(data + g.difficultyIndex);
-        if (!settings || difficulty > 7)
-            return nullptr;
-        return reinterpret_cast<float*>(settings + g.difficultyFirst + difficulty * g.difficultyBlock + g.fallDamage);
-    }
+    // from where he flew to. The game's own god mode (falls included) is held meanwhile;
+    // FallingDamageMultiplier of the difficulty's settings at 0 did not spare him.
+    bool g_fallGuard = false;
 
     void KeepFromFalls(bool flying)
     {
         static DWORD landedBy = 0;
-        static float* field = nullptr;
-        static float before = 1.f;
         const DWORD now = GetTickCount();
         if (flying)
             landedBy = now + 10000;
-        const bool protect = flying || (landedBy && int(landedBy - now) > 0);
-        float* current = protect ? FallDamage() : nullptr;
-        if (field && field != current)
-        {
-            *field = before; // another difficulty, another mission, or the end of the protection
-            field = nullptr;
-            Log::Write("No clip: fall damage back (x %.2f)", before);
-        }
-        if (current && !field)
-        {
-            field = current;
-            before = *current;
-            Log::Write("No clip: no fall damage (was x %.2f)", before);
-        }
-        if (field)
-            *field = 0.f;
-        if (!protect)
+        const bool guard = flying || (landedBy && int(landedBy - now) > 0);
+        if (!guard)
             landedBy = 0;
+        if (guard != g_fallGuard)
+            Log::Write(guard ? "No clip: no damage until 10 s after it ends" : "No clip: damage back");
+        g_fallGuard = guard;
     }
 
     void NoclipFrame()
@@ -528,34 +506,6 @@ bool Player::Install()
     if (!g_sceneNameSlot)
         Log::Write("Player: no scene name: remembered places are kept for the mission only");
 
-    // ZHM3GameData::GetDifficultySettings(out): mov eax, [ecx+difficulty] / mov ecx,
-    // [ecx+settings] / push esi / mov esi, [esp+8] / push eax / push esi / call Copy.
-    // Copy: mov eax, [esp+8] / imul eax, eax, block / push esi / lea esi, [eax+ecx+first].
-    // FallingDamageMultiplier's offset is the one the difficulty XML reader writes it to.
-    static const char FALL_NAME[] = "FallingDamageMultiplier";
-    const uint8_t* get = Pattern::Find(image, "8B 81 ?? ?? 00 00 8B 89 ?? ?? 00 00 56 8B 74 24 08 50 56 E8 ?? ?? ?? ?? 8B C6 5E C2 04 00",
-                                       "ZHM3GameData::GetDifficultySettings");
-    const uint8_t* name = Pattern::FindBytes(image, std::span(reinterpret_cast<const uint8_t*>(FALL_NAME), sizeof(FALL_NAME)));
-    if (get && name)
-    {
-        const uint8_t* copy = Pattern::RelativeTarget(get + 19);
-        const uintptr_t at = reinterpret_cast<uintptr_t>(name);
-        const uint8_t compare[] = {0xBE, uint8_t(at), uint8_t(at >> 8), uint8_t(at >> 16), uint8_t(at >> 24),
-                                   0xB9, uint8_t(sizeof(FALL_NAME)), 0, 0, 0, 0x33, 0xDB, 0xF3, 0xA6};
-        const uint8_t* reader = Pattern::FindBytes(image, compare);
-        if (copy[4] == 0x69 && copy[5] == 0xC0 && copy[11] == 0x8D && copy[12] == 0x74 && reader &&
-            reader[0x19] == 0x83 && reader[0x1A] == 0xC1)
-        {
-            g.difficultyIndex = *reinterpret_cast<const uint32_t*>(get + 2);
-            g.difficultySettings = *reinterpret_cast<const uint32_t*>(get + 8);
-            g.difficultyBlock = *reinterpret_cast<const uint32_t*>(copy + 6);
-            g.difficultyFirst = copy[14];
-            g.fallDamage = reader[0x1B];
-        }
-    }
-    if (!g.fallDamage)
-        Log::Write("Player: difficulty settings not found: no clip keeps fall damage");
-
     g_available = g.godMode && g.invisible;
     return g_available;
 }
@@ -622,7 +572,7 @@ void Player::Frame()
         return;
     Keys();
     const Settings& s = Config::Get();
-    Keep(g.godMode, s.godMode, g_wroteGod, int32_t(1));
+    Keep(g.godMode, s.godMode || g_fallGuard, g_wroteGod, int32_t(1));
     Keep(g.invisible, s.invisible, g_wroteInvisible, int32_t(1));
     Keep(g.infClip, s.infiniteClip, g_wroteClip, int32_t(1));
     if (uint8_t* engine = EngineData(); engine && g.infAmmoOffset)
