@@ -77,6 +77,7 @@ void Config::Load(const std::wstring& folder)
 
     Settings& s = g_settings;
     s.runInBackground = ReadInt(L"Game", L"run_in_background", s.runInBackground) != 0;
+    s.borderless = ReadInt(L"Display", L"borderless", s.borderless) != 0;
     s.unlockMissions = ReadInt(L"Game", L"unlock_missions", s.unlockMissions) != 0;
     s.horPlus = ReadInt(L"Display", L"hor_plus", s.horPlus) != 0;
     s.uiScale = ReadFloat(L"Display", L"ui_scale", s.uiScale);
@@ -122,6 +123,7 @@ void Config::Save()
 {
     const Settings& s = g_settings;
     WriteValue(L"Game", L"run_in_background", s.runInBackground ? L"1" : L"0");
+    WriteValue(L"Display", L"borderless", s.borderless ? L"1" : L"0");
     WriteValue(L"Game", L"unlock_missions", s.unlockMissions ? L"1" : L"0");
     WriteValue(L"Display", L"hor_plus", s.horPlus ? L"1" : L"0");
     wchar_t uiScale[16];

@@ -6,6 +6,7 @@ struct Settings
 {
     // [Game]
     bool runInBackground = false;  // the game keeps running when its window loses focus
+    bool borderless = true;        // in a window: no title bar nor frame, centred on its screen
     bool unlockMissions = false;   // every mission in the mission list, whatever the profile has completed
 
     // [Display]

@@ -54,6 +54,8 @@ and an in-game menu, without touching a single game file.**
 - 🎛️ **An in-game menu (F9), driven with the mouse.** A bar of tabs along the top of the screen, as in ZHMModSDK,
   with the game running behind it — nothing is dimmed or blurred, and Hitman stays still while it is open.
 - ⏭️ **Skip the videos** at start-up, all of them or by name.
+- 🖥️ **Borderless window** — in windowed mode the title bar and frame go, the window is centred on its screen:
+  at the screen's resolution it covers it exactly, with no display mode change and an instant Alt+Tab.
 - 🪟 **Keep running in the background** — the engine normally pauses as soon as it loses focus.
 - 📸 **Screenshots (F12)** of the final image, menu included, in `Requiem\screenshots\`.
 - 🧩 **No injector, no patched executable.** Requiem loads itself through a DLL the game already looks for.
@@ -104,6 +106,7 @@ Everything is in `Requiem\requiem.ini`, written by the *Settings* tab; the log i
 |---|---|---|---|
 | `[Game]` | `run_in_background` | `0` | Keep the game running without focus |
 | `[Game]` | `unlock_missions` | `0` | Every mission in the list, whatever the profile's progress |
+| `[Display]` | `borderless` | `1` | In a window: no title bar nor frame, centred on the screen |
 | `[Textures]` | `replace` | `1` | Load the HD textures of `Requiem\textures\replace` |
 | `[Textures]` | `dump` | `0` | Write every texture the game draws to `Requiem\textures\dump` |
 | `[Textures]` | `budget_mb` | `768` | Most memory given to HD textures (the game is a 32-bit program) |
@@ -207,7 +210,7 @@ not apply to the Steam build, which is why Requiem only works with byte patterns
 
 1. **Foundation** — loader, hooks, menu, pattern scanner. ✅
 2. **Widescreen and 4K** — every resolution ✅, Hor+ ✅, change from the menu ✅, HUD and menus scaled ✅, the
-   screen's resolution on first start ✅, mouse in the menu ✅; next: borderless window, controllers.
+   screen's resolution on first start ✅, mouse in the menu ✅, borderless window ✅; next: controllers.
 3. **Graphics** — 16× anisotropic filtering ✅, HD texture replacement (dump, upscale, reload) ✅; next: anti-aliasing,
    sharper shadows, draw distance and LOD, depth buffer exposed to ReShade.
 4. **Ray tracing (experimental)** — RTX Remix targets fixed-function DirectX 8/9 games and Blood Money uses

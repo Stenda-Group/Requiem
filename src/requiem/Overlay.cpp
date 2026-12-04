@@ -475,6 +475,16 @@ namespace
         const Render::State& render = Render::Get();
         Settings& settings = Config::Get();
 
+        SectionTitle("Window");
+        ImGui::BeginDisabled(!render.parameters.Windowed);
+        if (ImGui::Checkbox("Without frame (borderless)", &settings.borderless))
+            Render::ApplyWindowStyle();
+        ImGui::EndDisabled();
+        Note(render.parameters.Windowed
+                 ? "No title bar nor frame, centred on the screen: at the screen's resolution, the game covers it "
+                   "exactly, and Alt+Tab is instant."
+                 : "For the windowed mode (Window 1 in HitmanBloodMoney.ini).");
+
         SectionTitle("Resolution");
         // Same list as the game's Options menu; the change goes through the engine, as if it
         // came from that menu, and is written to HitmanBloodMoney.ini.

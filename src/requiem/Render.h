@@ -31,5 +31,10 @@ namespace Render
     };
 
     bool Install();
+
+    // In a window and with "borderless" on: the window loses its title bar and frame and is
+    // centred on its screen (a window as large as the screen then covers it exactly, without
+    // the display mode change of fullscreen). Off: the window gets its frame back.
+    void ApplyWindowStyle();
     const State& Get();
 }

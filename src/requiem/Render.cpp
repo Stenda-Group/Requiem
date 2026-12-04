@@ -178,6 +178,54 @@ namespace
         }
     }
 
+    // The style the game gave its window, before Requiem took the frame away.
+    LONG g_frameStyle = 0, g_frameExStyle = 0;
+    bool g_framed = true;
+
+    void WindowStyle(bool borderless)
+    {
+        HWND window = g_state.window;
+        if (!window || !IsWindow(window) || !g_state.parameters.Windowed)
+            return;
+        constexpr LONG FRAME = WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+        constexpr LONG FRAME_EX = WS_EX_DLGMODALFRAME | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE | WS_EX_WINDOWEDGE;
+        RECT client{};
+        GetClientRect(window, &client);
+        const int width = g_state.parameters.BackBufferWidth ? int(g_state.parameters.BackBufferWidth) : client.right;
+        const int height = g_state.parameters.BackBufferHeight ? int(g_state.parameters.BackBufferHeight) : client.bottom;
+        MONITORINFO monitor{sizeof(monitor)};
+        GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor);
+        const RECT& screen = monitor.rcMonitor;
+        if (borderless)
+        {
+            if (g_framed)
+            {
+                g_frameStyle = GetWindowLongW(window, GWL_STYLE);
+                g_frameExStyle = GetWindowLongW(window, GWL_EXSTYLE);
+            }
+            SetWindowLongW(window, GWL_STYLE, (g_frameStyle & ~FRAME) | WS_POPUP);
+            SetWindowLongW(window, GWL_EXSTYLE, g_frameExStyle & ~FRAME_EX);
+            const int x = screen.left + std::max(0L, (screen.right - screen.left - width) / 2);
+            const int y = screen.top + std::max(0L, (screen.bottom - screen.top - height) / 2);
+            SetWindowPos(window, nullptr, x, y, width, height, SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE);
+            g_framed = false;
+            Log::Write("Window without frame: %dx%d at %d, %d", width, height, x, y);
+        }
+        else if (!g_framed)
+        {
+            SetWindowLongW(window, GWL_STYLE, g_frameStyle);
+            SetWindowLongW(window, GWL_EXSTYLE, g_frameExStyle);
+            RECT frame{0, 0, width, height};
+            AdjustWindowRectEx(&frame, g_frameStyle, FALSE, g_frameExStyle);
+            const int w = frame.right - frame.left, h = frame.bottom - frame.top;
+            SetWindowPos(window, nullptr, screen.left + std::max(0L, (screen.right - screen.left - w) / 2),
+                         screen.top + std::max(0L, (screen.bottom - screen.top - h) / 2), w, h,
+                         SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE);
+            g_framed = true;
+            Log::Write("Window frame given back");
+        }
+    }
+
     HRESULT STDMETHODCALLTYPE h_Reset(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* parameters)
     {
         Overlay::BeforeReset();
@@ -185,7 +233,14 @@ namespace
             LogParameters("Reset requested", *parameters);
         const HRESULT hr = o_Reset(device, parameters);
         if (SUCCEEDED(hr) && parameters)
+        {
             g_state.parameters = *parameters;
+            if (parameters->Windowed)
+            {
+                g_framed = true; // a change of mode may have given the window its frame back
+                WindowStyle(Config::Get().borderless);
+            }
+        }
         else
             Log::Write("Reset: failed 0x%08lX", hr);
         Overlay::AfterReset();
@@ -264,6 +319,8 @@ namespace
         if (parameters)
             g_state.parameters = *parameters;
         HookDevice(*result);
+        if (Config::Get().borderless)
+            WindowStyle(true);
         return hr;
     }
 
@@ -314,4 +371,9 @@ bool Render::Install()
 const Render::State& Render::Get()
 {
     return g_state;
+}
+
+void Render::ApplyWindowStyle()
+{
+    WindowStyle(Config::Get().borderless);
 }
