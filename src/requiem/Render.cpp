@@ -2,6 +2,7 @@
 #include "Textures.h"
 #include "Player.h"
 #include "Actors.h"
+#include "Awareness.h"
 #include "Mods.h"
 #include "FreeCam.h"
 #include "Fxaa.h"
@@ -172,6 +173,7 @@ namespace
             Player::Frame();
             FreeCam::Frame();
             Actors::Frame();
+            Awareness::Frame();
             Mods::Frame();
             Display::BeforeFrame(engine);
             Detail::Frame(engine);

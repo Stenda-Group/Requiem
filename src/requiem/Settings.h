@@ -9,6 +9,7 @@ struct Settings
     bool borderless = true;        // in a window: no title bar nor frame, centred on its screen
     bool unlockMissions = false;   // every mission in the mission list, whatever the profile has completed
     bool freeSaves = true;         // saving in a mission as often as wanted, whatever the difficulty
+    bool trespassHud = true;       // "Trespassing" on the screen while 47's clothes do not allow where he is
 
     // [Display]
     bool horPlus = true;           // Hor+ field of view on wide screens (otherwise the original Vert-)
@@ -51,6 +52,7 @@ struct Settings
     float instinctRange = 50.f;    // metres
     float instinctVolume = 0.8f;   // its sound, 0 to 1
     float instinctMuffle = 0.8f;   // how muffled the game's sound gets, 0 (not at all) to 1
+    bool instinctEnforcers = true; // a white dot over those who can see through 47's disguise
 
     // [Update]
     bool checkUpdates = true;      // read the latest GitHub release at start-up

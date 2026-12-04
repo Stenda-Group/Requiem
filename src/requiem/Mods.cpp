@@ -1,5 +1,6 @@
 #include "Mods.h"
 #include "Actors.h"
+#include "Awareness.h"
 #include "Game.h"
 #include "Log.h"
 #include "Overlay.h"
@@ -103,6 +104,45 @@ namespace
         Player::ApplyTimeScale();
     }
 
+    float ApiSuspicion()
+    {
+        return Awareness::State().suspicion;
+    }
+
+    int ApiTrespassing()
+    {
+        return int(Awareness::State().trespass);
+    }
+
+    int ApiDisguised()
+    {
+        return Awareness::State().disguised ? 1 : 0;
+    }
+
+    int ApiWitnesses()
+    {
+        return Awareness::State().witnesses;
+    }
+
+    // A mod's handle is only read if it is one of the actors listed this frame.
+    float ApiActorTension(void* handle)
+    {
+        Awareness::Watcher w;
+        return handle && Awareness::Find(handle, w) ? w.tension : -1.f;
+    }
+
+    int ApiActorSeesHitman(void* handle)
+    {
+        Awareness::Watcher w;
+        return handle && Awareness::Find(handle, w) && w.seeing ? 1 : 0;
+    }
+
+    int ApiActorCanUnmask(void* handle)
+    {
+        Awareness::Watcher w;
+        return handle && Awareness::Find(handle, w) && w.canUnmask ? 1 : 0;
+    }
+
     // --- Calls into a mod, guarded ----------------------------------------------------
 
     // The SEH frame cannot share a function with C++ objects: one small function per call shape.
@@ -137,6 +177,19 @@ namespace
         __try
         {
             fn(actor);
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return false;
+        }
+    }
+
+    bool GuardedInt(void (*fn)(int), int value)
+    {
+        __try
+        {
+            fn(value);
             return true;
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
@@ -189,9 +242,19 @@ namespace
     void* g_hitman = nullptr;          // 47 of the previous frame
     bool g_hitmanDead = false;
     std::unordered_map<void*, int> g_states; // actor -> state of the previous frame
+    // What the people make of 47, as the previous frame left it.
+    struct Mood
+    {
+        bool suspicious = false;
+        bool alerted = false;
+    };
+    std::unordered_map<void*, Mood> g_moods;
+    int g_witnesses = 0, g_zone = 0, g_disguised = 0;
+    bool g_aware = false; // the values above belong to this mission
     LARGE_INTEGER g_last{};
 
-    bool Wants(void (*RequiemEvents::*member)(const RequiemActor*))
+    template <typename Fn>
+    bool Wants(Fn RequiemEvents::*member)
     {
         for (const Mod& mod : g_mods)
             if (mod.entry.active && mod.events.*member)
@@ -222,6 +285,13 @@ void Mods::Load()
     g_api.Actors = &ApiActors;
     g_api.ActorAction = &ApiActorAction;
     g_api.SetTimeScale = &ApiSetTimeScale;
+    g_api.Suspicion = &ApiSuspicion;
+    g_api.Trespassing = &ApiTrespassing;
+    g_api.Disguised = &ApiDisguised;
+    g_api.Witnesses = &ApiWitnesses;
+    g_api.ActorTension = &ApiActorTension;
+    g_api.ActorSeesHitman = &ApiActorSeesHitman;
+    g_api.ActorCanUnmask = &ApiActorCanUnmask;
 
     const std::wstring folder = Game::RequiemFolder() + L"\\mods";
     CreateDirectoryW(folder.c_str(), nullptr);
@@ -276,6 +346,65 @@ void Mods::Load()
     g_mods = std::move(mods);
 }
 
+namespace
+{
+    // Zone, disguise and witnesses: a change since the previous frame (the first frame of a
+    // mission only records them). An actor is suspicious when his tension goes past half,
+    // alerted when it reaches the top; he has to calm down (below 0.4, 0.9) to be so again.
+    void AwarenessEvents()
+    {
+        const Awareness::Hitman h = Awareness::State();
+        if (!h.known)
+            return;
+        const int zone = int(h.trespass), disguised = h.disguised ? 1 : 0;
+        if (g_aware)
+        {
+            if (zone != g_zone)
+                Each(&RequiemEvents::OnTrespassing, "OnTrespassing", [zone](auto fn) { return GuardedInt(fn, zone); });
+            if (disguised != g_disguised)
+                Each(&RequiemEvents::OnDisguise, "OnDisguise", [disguised](auto fn) { return GuardedInt(fn, disguised); });
+            if (h.witnesses > g_witnesses)
+            {
+                const int count = h.witnesses;
+                Each(&RequiemEvents::OnWitness, "OnWitness", [count](auto fn) { return GuardedInt(fn, count); });
+            }
+        }
+        g_zone = zone;
+        g_disguised = disguised;
+        g_witnesses = h.witnesses;
+
+        if (!Wants(&RequiemEvents::OnActorSuspicious) && !Wants(&RequiemEvents::OnActorAlerted))
+        {
+            g_aware = true;
+            return;
+        }
+        std::unordered_map<void*, Mood> moods;
+        for (const Awareness::Watcher& w : Awareness::Watchers())
+        {
+            Mood& mood = moods[w.actor];
+            const auto before = g_moods.find(w.actor);
+            const Mood was = before != g_moods.end() ? before->second : Mood{};
+            mood.suspicious = w.tension > 0.5f || (was.suspicious && w.tension >= 0.4f);
+            mood.alerted = w.tension >= 0.99f || (was.alerted && w.tension >= 0.9f);
+            if (!g_aware || w.state != int(Actors::State::Awake) || (mood.suspicious == was.suspicious && mood.alerted == was.alerted))
+                continue;
+            Actors::Info info;
+            if (!Actors::ReadOne(w.actor, info))
+                continue;
+            info.distance = w.distance;
+            RequiemActor actor;
+            Copy(info, actor);
+            if (mood.suspicious && !was.suspicious)
+                Each(&RequiemEvents::OnActorSuspicious, "OnActorSuspicious",
+                     [&actor](auto fn) { return GuardedActor(fn, &actor); });
+            if (mood.alerted && !was.alerted)
+                Each(&RequiemEvents::OnActorAlerted, "OnActorAlerted", [&actor](auto fn) { return GuardedActor(fn, &actor); });
+        }
+        g_moods = std::move(moods);
+        g_aware = true;
+    }
+}
+
 void Mods::Frame()
 {
     if (g_mods.empty())
@@ -298,6 +427,8 @@ void Mods::Frame()
         g_hitman = hitman;
         g_hitmanDead = false;
         g_states.clear();
+        g_moods.clear();
+        g_aware = false;
         if (hitman)
         {
             Log::Write("Mods: mission start");
@@ -318,6 +449,8 @@ void Mods::Frame()
             Each(&RequiemEvents::OnHitmanDied, "OnHitmanDied", [](auto fn) { return Guarded0(fn); });
         g_hitmanDead = dead;
     }
+
+    AwarenessEvents();
 
     // Deaths and knock-outs: a change of state since the previous frame. The first frame of
     // a mission only records the states (the dead of the level's start are not news).

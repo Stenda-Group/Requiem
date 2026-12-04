@@ -10,6 +10,7 @@
 #include "Textures.h"
 #include "Player.h"
 #include "Actors.h"
+#include "Awareness.h"
 #include "Fxaa.h"
 #include "Gamepad.h"
 #include "Update.h"
@@ -19,6 +20,7 @@
 #include "BrandLogo.h"
 
 #include <imgui.h>
+#include <imgui_internal.h> // ImTextCharFromUtf8
 #include <imgui_impl_dx9.h>
 #include <imgui_impl_win32.h>
 #include <windows.h>
@@ -27,6 +29,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -92,8 +95,9 @@ namespace
     constexpr ImVec4 GOOD{0.46f, 0.80f, 0.50f, 1.f};
     constexpr ImVec4 WARNING{1.f, 0.62f, 0.22f, 1.f};
 
-    // Latin-1, general punctuation (– — ’ “ ” • …) and the arrows of the key hints.
-    const ImWchar GLYPHS[] = { 0x0020, 0x00FF, 0x0152, 0x0153, 0x2010, 0x2027, 0x2190, 0x2193, 0 };
+    // Latin-1, Cyrillic (the trespassing notice in Russian), general punctuation (– — ’ “ ” • …)
+    // and the arrows of the key hints.
+    const ImWchar GLYPHS[] = { 0x0020, 0x00FF, 0x0152, 0x0153, 0x0400, 0x04FF, 0x2010, 0x2027, 0x2190, 0x2193, 0 };
 
     ImU32 Color(ImVec4 c, float alpha = 1.f)
     {
@@ -1064,6 +1068,10 @@ namespace
         ImGui::Checkbox("Unlock every mission", &settings.unlockMissions);
         Note("The mission list shows all thirteen missions, whatever the profile has completed. "
              "Nothing is written to the profile. Takes effect the next time the list opens.");
+        ImGui::Checkbox("Show when 47 is trespassing", &settings.trespassHud);
+        Note("As in the later games: \"Trespassing\" above the health bar while 47's clothes do not "
+             "allow where he stands, \"Hostile area\" where guards shoot on sight. In the language chosen "
+             "in Requiem's launcher.");
         ImGui::Checkbox("Save as often as you like", &settings.freeSaves);
         Note("In a mission, Save in the pause menu no longer stops at the difficulty's limit (7 on Normal, "
              "3 on Expert). Professional keeps its rule: no saving.");
@@ -1080,6 +1088,7 @@ namespace
             RowLabel("Game sound muffled");
             ImGui::SetNextItemWidth(Em() * 12.f);
             ImGui::SliderFloat("##instinctmuffle", &settings.instinctMuffle, 0.f, 1.f, "%.2f");
+            ImGui::Checkbox("White dot over who can see through a disguise", &settings.instinctEnforcers);
             RowLabel("Controller button");
             static const char* const LABELS[] = {"A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Back", "Start",
                                                  "Left stick (click)", "Right stick (click)", "D-pad up",
@@ -1609,6 +1618,193 @@ namespace
     }
 }
 
+namespace
+{
+    // Two letters: the language chosen in Requiem's launcher, else Windows' own.
+    const char* Language()
+    {
+        static char code[3] = {};
+        if (code[0])
+            return code;
+        wchar_t path[MAX_PATH] = {}, chosen[8] = {};
+        if (GetEnvironmentVariableW(L"LOCALAPPDATA", path, MAX_PATH))
+        {
+            wcscat_s(path, L"\\Requiem\\launcher.ini");
+            GetPrivateProfileStringW(L"Launcher", L"language", L"", chosen, 8, path);
+        }
+        if (wcslen(chosen) == 2)
+        {
+            code[0] = char(towlower(chosen[0]));
+            code[1] = char(towlower(chosen[1]));
+            return code;
+        }
+        const char* system = "en";
+        switch (PRIMARYLANGID(GetUserDefaultUILanguage()))
+        {
+        case LANG_FRENCH: system = "fr"; break;
+        case LANG_SPANISH: system = "es"; break;
+        case LANG_ITALIAN: system = "it"; break;
+        case LANG_RUSSIAN: system = "ru"; break;
+        default: break;
+        }
+        strcpy_s(code, system);
+        return code;
+    }
+
+    const char* TrespassText(bool hostile)
+    {
+        const std::string language = Language();
+        if (language == "fr") return hostile ? "ZONE HOSTILE" : "INTRUSION";
+        if (language == "es") return hostile ? "ZONA HOSTIL" : "ALLANAMIENTO";
+        if (language == "it") return hostile ? "ZONA OSTILE" : "VIOLAZIONE";
+        if (language == "ru") return hostile ? "ВРАЖДЕБНАЯ ЗОНА" : "НАРУШЕНИЕ";
+        return hostile ? "HOSTILE AREA" : "TRESPASSING";
+    }
+
+    bool HudHidden()
+    {
+        const Settings& s = Config::Get();
+        return s.hideHud || s.freeCam || !Player::InMission();
+    }
+
+    // Text in capitals with room between the letters, as the game's own HUD writes; from the
+    // first font that has every letter of it (Bahnschrift, else Segoe UI for what it lacks).
+    float SpacedWidth(ImFont* font, float size, float spacing, const char* text)
+    {
+        float width = 0.f;
+        for (const char* s = text; *s;)
+        {
+            unsigned int c = 0;
+            s += ImTextCharFromUtf8(&c, s, nullptr);
+            if (const ImFontGlyph* glyph = font->FindGlyph(ImWchar(c)))
+                width += glyph->AdvanceX * size / font->FontSize + spacing;
+        }
+        return width > 0.f ? width - spacing : 0.f;
+    }
+
+    void SpacedText(ImDrawList* list, ImFont* font, float size, float spacing, ImVec2 at, ImU32 colour, const char* text)
+    {
+        for (const char* s = text; *s;)
+        {
+            unsigned int c = 0;
+            const int n = ImTextCharFromUtf8(&c, s, nullptr);
+            char one[8] = {};
+            std::memcpy(one, s, std::min(n, 7));
+            s += n;
+            const ImFontGlyph* glyph = font->FindGlyph(ImWchar(c));
+            if (!glyph)
+                continue;
+            list->AddText(font, size, ImVec2(std::floor(at.x), at.y), colour, one);
+            at.x += glyph->AdvanceX * size / font->FontSize + spacing;
+        }
+    }
+
+    ImFont* FontFor(const char* text)
+    {
+        for (const char* s = text; *s;)
+        {
+            unsigned int c = 0;
+            s += ImTextCharFromUtf8(&c, s, nullptr);
+            if (!g_fontBrand->FindGlyphNoFallback(ImWchar(c)))
+                return g_fontBold;
+        }
+        return g_fontBrand;
+    }
+
+    // "Trespassing" over 47's health, where the game's own HUD is: a dark band that fades to
+    // the right, a coloured edge, a no-entry sign. It slides in and out; in a hostile area it is
+    // red and its edge beats.
+    void Trespassing(float dt)
+    {
+        static float shown = 0.f, clock = 0.f;
+        static bool hostile = false;
+        const Awareness::Hitman h = Awareness::State();
+        const bool on = Config::Get().trespassHud && !HudHidden() && h.trespass != Awareness::Zone::None;
+        if (on)
+            hostile = h.trespass == Awareness::Zone::Hostile;
+        shown = std::clamp(shown + (on ? dt : -dt) / 0.3f, 0.f, 1.f);
+        clock = shown > 0.f ? clock + dt : 0.f;
+        if (shown <= 0.f)
+            return;
+        const float alpha = EaseOut(shown);
+        const ImVec2 screen = ImGui::GetIO().DisplaySize;
+        // The game's HUD is laid out for 1080 lines and enlarged by UiScale; its health box
+        // starts 48 pixels from the left and its top is 100 above the bottom.
+        const float u = UiScale::Current();
+        ImDrawList* list = ImGui::GetBackgroundDrawList();
+        const char* text = TrespassText(hostile);
+        ImFont* font = FontFor(text);
+        const float size = 22.f * u, spacing = 1.6f * u;
+        const float height = 36.f * u, edge = 3.f * u, icon = 20.f * u;
+        const float textWidth = SpacedWidth(font, size, spacing, text);
+        const float width = edge + 12.f * u + icon + 11.f * u + textWidth + 64.f * u;
+        const float left = 48.f * u - (1.f - alpha) * 18.f * u;
+        const float bottom = screen.y - 112.f * u;
+        const ImVec2 min(std::floor(left), std::floor(bottom - height)), max(std::floor(left + width), std::floor(bottom));
+        const ImVec4 tint = hostile ? ImVec4(0.92f, 0.16f, 0.14f, 1.f) : ImVec4(1.f, 0.70f, 0.18f, 1.f);
+        const float beat = hostile ? 0.65f + 0.35f * std::cos(clock * 6.f) : 1.f;
+        const auto rgba = [&](ImVec4 c, float a) { return ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, a * alpha)); };
+
+        // The band: dark, fading out to the right, a hint of its colour behind the edge.
+        const float solid = min.x + (max.x - min.x) * 0.55f;
+        list->AddRectFilled(min, ImVec2(solid, max.y), IM_COL32(6, 6, 8, int(200 * alpha)));
+        list->AddRectFilledMultiColor(ImVec2(solid, min.y), max, IM_COL32(6, 6, 8, int(200 * alpha)), IM_COL32(6, 6, 8, 0),
+                                      IM_COL32(6, 6, 8, 0), IM_COL32(6, 6, 8, int(200 * alpha)));
+        list->AddRectFilledMultiColor(min, ImVec2(min.x + 90.f * u, max.y), rgba(tint, 0.22f), rgba(tint, 0.f), rgba(tint, 0.f),
+                                      rgba(tint, 0.22f));
+        // Thin lines above and below, fading the same way.
+        const float line = std::max(1.f, u);
+        list->AddRectFilledMultiColor(min, ImVec2(max.x, min.y + line), rgba(tint, 0.6f), rgba(tint, 0.f), rgba(tint, 0.f),
+                                      rgba(tint, 0.6f));
+        list->AddRectFilledMultiColor(ImVec2(min.x, max.y - line), max, rgba(tint, 0.6f), rgba(tint, 0.f), rgba(tint, 0.f),
+                                      rgba(tint, 0.6f));
+        list->AddRectFilled(min, ImVec2(min.x + edge, max.y), rgba(tint, beat));
+
+        // The no-entry sign: a ring and its bar.
+        const ImVec2 centre(min.x + edge + 12.f * u + icon * 0.5f, (min.y + max.y) * 0.5f);
+        list->AddCircle(centre, icon * 0.5f - u, rgba(tint, 1.f), 32, 2.2f * u);
+        list->AddRectFilled(ImVec2(centre.x - icon * 0.27f, centre.y - 1.4f * u), ImVec2(centre.x + icon * 0.27f, centre.y + 1.4f * u),
+                            rgba(tint, 1.f), u);
+
+        // The word, with a soft shadow.
+        const ImVec2 at(centre.x + icon * 0.5f + 11.f * u, std::floor((min.y + max.y - size) * 0.5f));
+        SpacedText(list, font, size, spacing, ImVec2(at.x + u, at.y + u), IM_COL32(0, 0, 0, int(160 * alpha)), text);
+        SpacedText(list, font, size, spacing, at,
+                   hostile ? rgba(ImVec4(1.f, 0.86f, 0.84f, 1.f), 1.f) : rgba(ImVec4(0.97f, 0.96f, 0.94f, 1.f), 1.f), text);
+    }
+
+    // During Instinct, a white dot over the head of everyone who could see through 47's
+    // disguise (Awareness: an awake actor dressed like him), through the walls too.
+    void Enforcers()
+    {
+        const float strength = Instinct::Strength();
+        if (!Config::Get().instinctEnforcers || strength <= 0.f || HudHidden())
+            return;
+        float cm[9], cp[3], sx = 0.f, sy = 0.f;
+        if (!FreeCam::View(cm, cp) || !Display::Projection(sx, sy))
+            return;
+        const ImVec2 screen = ImGui::GetIO().DisplaySize;
+        ImDrawList* list = ImGui::GetBackgroundDrawList();
+        const float radius = Em() * 0.32f;
+        for (const Awareness::Watcher& w : Awareness::Watchers())
+        {
+            if (!w.canUnmask || !w.hasHead)
+                continue;
+            const float d[3] = {w.head[0] - cp[0], w.head[1] + 26.f - cp[1], w.head[2] - cp[2]};
+            const float z = d[0] * cm[0] + d[1] * cm[1] + d[2] * cm[2];
+            if (z < 30.f)
+                continue;
+            const float x = (d[0] * cm[6] + d[1] * cm[7] + d[2] * cm[8]) / z * sx;
+            const float y = (d[0] * cm[3] + d[1] * cm[4] + d[2] * cm[5]) / z * sy;
+            if (std::fabs(x) > 1.05f || std::fabs(y) > 1.05f)
+                continue;
+            const ImVec2 at(screen.x * 0.5f * (1.f + x), screen.y * 0.5f * (1.f - y));
+            list->AddCircleFilled(at, radius + std::max(1.5f, radius * 0.28f), IM_COL32(0, 0, 0, int(150 * strength)), 24);
+            list->AddCircleFilled(at, radius, IM_COL32(255, 255, 255, int(255 * strength)), 24);
+        }
+    }
+}
+
 void Overlay::Draw(IDirect3DDevice9* device)
 {
     if (!g_ready)
@@ -1643,7 +1839,7 @@ void Overlay::Draw(IDirect3DDevice9* device)
 
     CaptureKey();
     if (!g_open && g_openAnim <= 0.f && !settings.showFps && g_noticeTime <= 0.f &&
-        !(settings.actorLabels && Player::InMission()))
+        !(Player::InMission() && (settings.actorLabels || settings.trespassHud || settings.instinctEnforcers)))
         return;
 
     ImGui_ImplDX9_NewFrame();
@@ -1672,6 +1868,8 @@ void Overlay::Draw(IDirect3DDevice9* device)
     g_noticeTime = std::max(0.f, g_noticeTime - dt);
 
     ActorLabels();
+    Enforcers();
+    Trespassing(dt);
     if (g_openAnim > 0.f)
         MainWindow(dt);
     else

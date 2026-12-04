@@ -652,6 +652,7 @@ const SCHEMA = [
     ['Game.run_in_background', 'toggle', 'background', '0'],
     ['Game.unlock_missions', 'toggle', 'unlock', '0'],
     ['Game.free_saves', 'toggle', 'saves', '1'],
+    ['Game.trespass_hud', 'toggle', 'trespass', '1'],
   ]],
   ['requiem', [
     ['Overlay.key', 'key', 'menukey', '120'],

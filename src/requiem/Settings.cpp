@@ -81,6 +81,7 @@ void Config::Load(const std::wstring& folder)
     s.borderless = ReadInt(L"Display", L"borderless", s.borderless) != 0;
     s.unlockMissions = ReadInt(L"Game", L"unlock_missions", s.unlockMissions) != 0;
     s.freeSaves = ReadInt(L"Game", L"free_saves", s.freeSaves) != 0;
+    s.trespassHud = ReadInt(L"Game", L"trespass_hud", s.trespassHud) != 0;
     s.horPlus = ReadInt(L"Display", L"hor_plus", s.horPlus) != 0;
     s.uiScale = ReadFloat(L"Display", L"ui_scale", s.uiScale);
     s.nativeResolutionSet = ReadInt(L"Display", L"native_resolution_set", s.nativeResolutionSet) != 0;
@@ -115,6 +116,7 @@ void Config::Load(const std::wstring& folder)
     s.instinctRange = ReadFloat(L"Instinct", L"range", s.instinctRange);
     s.instinctVolume = ReadFloat(L"Instinct", L"volume", s.instinctVolume);
     s.instinctMuffle = ReadFloat(L"Instinct", L"muffle", s.instinctMuffle);
+    s.instinctEnforcers = ReadInt(L"Instinct", L"enforcers", s.instinctEnforcers) != 0;
     s.gamepadInstinct = ReadText(L"Gamepad", L"instinct", s.gamepadInstinct);
     for (const KeyBinding& b : BINDINGS)
         s.*b.key = ReadInt(b.section, b.name, s.*b.key);
@@ -142,6 +144,7 @@ void Config::Save()
     WriteValue(L"Display", L"borderless", s.borderless ? L"1" : L"0");
     WriteValue(L"Game", L"unlock_missions", s.unlockMissions ? L"1" : L"0");
     WriteValue(L"Game", L"free_saves", s.freeSaves ? L"1" : L"0");
+    WriteValue(L"Game", L"trespass_hud", s.trespassHud ? L"1" : L"0");
     WriteValue(L"Display", L"hor_plus", s.horPlus ? L"1" : L"0");
     wchar_t uiScale[16];
     swprintf_s(uiScale, L"%.2f", s.uiScale);
@@ -185,6 +188,7 @@ void Config::Save()
     WriteValue(L"Instinct", L"volume", number);
     swprintf_s(number, L"%.2f", s.instinctMuffle);
     WriteValue(L"Instinct", L"muffle", number);
+    WriteValue(L"Instinct", L"enforcers", s.instinctEnforcers ? L"1" : L"0");
     WriteValue(L"Gamepad", L"instinct", Wide(s.gamepadInstinct));
     for (const KeyBinding& b : BINDINGS)
         WriteValue(b.section, b.name, std::to_wstring(s.*b.key));

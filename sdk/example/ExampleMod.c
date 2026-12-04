@@ -1,8 +1,8 @@
 /*
  * Example mod for Requiem: a mission tally.
  *
- * Announces each target that goes down, counts the dead and the knocked out, and sums the
- * mission up when it ends. Built with Requiem (CMake target ExampleMod) and installed into
+ * Announces each target that goes down, counts the dead, the knocked out and the people
+ * alerted, logs when 47 trespasses, and sums the mission up when it ends. Built with Requiem (CMake target ExampleMod) and installed into
  * Requiem\mods; delete Requiem\mods\ExampleMod.dll to remove it.
  */
 #include "../RequiemMod.h"
@@ -11,12 +11,12 @@
 #include <string.h>
 
 static const RequiemApi* g_api;
-static int g_dead, g_knockedOut, g_targets;
+static int g_dead, g_knockedOut, g_alerted, g_targets;
 static float g_seconds;
 
 static void OnMissionStart(void)
 {
-    g_dead = g_knockedOut = 0;
+    g_dead = g_knockedOut = g_alerted = 0;
     g_seconds = 0.f;
     /* How many targets the mission has, from the actor list. */
     RequiemActor actors[256];
@@ -51,6 +51,19 @@ static void OnActorKnockedOut(const RequiemActor* actor)
     g_api->Log("%s knocked out", actor->label);
 }
 
+static void OnActorAlerted(const RequiemActor* actor)
+{
+    ++g_alerted;
+    g_api->Log("%s is alerted (%.1f m from 47)", actor->label, actor->distance);
+}
+
+static void OnTrespassing(int zone)
+{
+    g_api->Log(zone == REQUIEM_ZONE_HOSTILE ? "47 is in a hostile area"
+               : zone == REQUIEM_ZONE_TRESPASSING ? "47 is trespassing"
+                                                  : "47 is allowed where he stands");
+}
+
 static void OnHitmanDied(void)
 {
     g_api->Notify("47 is dead");
@@ -59,8 +72,8 @@ static void OnHitmanDied(void)
 static void OnMissionEnd(void)
 {
     const int minutes = (int)(g_seconds / 60.f);
-    g_api->Log("mission end after %d min %02d s: %d dead, %d knocked out", minutes, (int)g_seconds % 60, g_dead,
-               g_knockedOut);
+    g_api->Log("mission end after %d min %02d s: %d dead, %d knocked out, %d alerted", minutes, (int)g_seconds % 60,
+               g_dead, g_knockedOut, g_alerted);
 }
 
 REQUIEM_EXPORT int RequiemModLoad(const RequiemApi* api, RequiemModInfo* info, RequiemEvents* events)
@@ -77,5 +90,7 @@ REQUIEM_EXPORT int RequiemModLoad(const RequiemApi* api, RequiemModInfo* info, R
     events->OnActorDied = OnActorDied;
     events->OnActorKnockedOut = OnActorKnockedOut;
     events->OnHitmanDied = OnHitmanDied;
+    events->OnActorAlerted = OnActorAlerted;
+    events->OnTrespassing = OnTrespassing;
     return 1;
 }

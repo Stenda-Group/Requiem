@@ -39,7 +39,7 @@
 #endif
 
 /* Raised when RequiemApi gains functions (added at the end: older mods keep working). */
-#define REQUIEM_API_VERSION 1
+#define REQUIEM_API_VERSION 2
 
 /* RequiemActor.kind */
 enum RequiemActorKind
@@ -60,6 +60,14 @@ enum RequiemActorState
     REQUIEM_AWAKE = 1,
     REQUIEM_UNCONSCIOUS = 2,
     REQUIEM_ASLEEP = 3
+};
+
+/* RequiemApi.Trespassing, RequiemEvents.OnTrespassing (version 2) */
+enum RequiemZone
+{
+    REQUIEM_ZONE_ALLOWED = 0,     /* 47's clothes allow where he stands */
+    REQUIEM_ZONE_TRESPASSING = 1, /* they do not: whoever sees him reacts */
+    REQUIEM_ZONE_HOSTILE = 2      /* an area where guards shoot on sight */
 };
 
 /* RequiemApi.ActorAction */
@@ -110,6 +118,23 @@ typedef struct RequiemApi
 
     /* Game speed: 1 normal, 0.1 to 2. */
     void (*SetTimeScale)(float scale);
+
+    /* --- Version 2: what the people of the mission make of 47 (check api->version >= 2) --- */
+
+    /* The HUD's suspicion meter: 0 (nobody suspects 47) to 1. */
+    float (*Suspicion)(void);
+    /* RequiemZone: whether 47's clothes allow where he stands. */
+    int (*Trespassing)(void);
+    /* 1 while 47 wears someone else's clothes. */
+    int (*Disguised)(void);
+    /* The witnesses the level counts (people who saw what they should not have). */
+    int (*Witnesses)(void);
+    /* The actor's tension: 0 (calm) to 1 (alerted); -1 if the handle is not a live actor of the mission. */
+    float (*ActorTension)(void* handle);
+    /* 1 while the actor sees 47. */
+    int (*ActorSeesHitman)(void* handle);
+    /* 1 if the actor is awake and dressed like 47's disguise: he can see through it. */
+    int (*ActorCanUnmask)(void* handle);
 } RequiemApi;
 
 typedef struct RequiemModInfo
@@ -131,6 +156,18 @@ typedef struct RequiemEvents
     void (*OnActorKnockedOut)(const RequiemActor* actor);
     /* 47 died. */
     void (*OnHitmanDied)(void);
+
+    /* --- Version 2 --- */
+    /* An actor's tension went past half: he is suspicious. */
+    void (*OnActorSuspicious)(const RequiemActor* actor);
+    /* An actor's tension reached the top: he is alerted. */
+    void (*OnActorAlerted)(const RequiemActor* actor);
+    /* The level counts one witness more; the new count. */
+    void (*OnWitness)(int witnesses);
+    /* 47 went into, or out of, a zone his clothes do not allow: RequiemZone. */
+    void (*OnTrespassing)(int zone);
+    /* 47 put on a disguise (1) or his own suit again (0). */
+    void (*OnDisguise)(int disguised);
 } RequiemEvents;
 
 /* Exported by every mod. Returns 1 to be loaded, 0 to be left out. */
