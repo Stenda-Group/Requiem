@@ -234,7 +234,7 @@ not apply to the Steam build, which is why Requiem only works with byte patterns
 2. **Widescreen and 4K** — every resolution ✅, Hor+ ✅, change from the menu ✅, HUD and menus scaled ✅, the
    screen's resolution on first start ✅, mouse in the menu ✅, borderless window ✅; next: controllers.
 3. **Graphics** — 16× anisotropic filtering ✅, HD texture replacement (dump, upscale, reload) ✅, anti-aliasing
-   (FXAA) ✅, sharper character shadows ✅, level of detail kept farther ✅; next: depth buffer exposed to ReShade.
+   (FXAA) ✅, sharper character shadows ✅, level of detail kept farther ✅; next: 2048 px textures for the large surfaces.
 4. **Ray tracing (experimental)** — RTX Remix targets fixed-function DirectX 8/9 games and Blood Money uses
    shaders: to be tried, not promised.
 5. **Mod SDK** — player options ✅, actors ✅, free camera ✅, configurable keys ✅, mods as DLLs with engine
