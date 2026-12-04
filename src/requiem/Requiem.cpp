@@ -6,6 +6,7 @@
 // installing hooks is risky).
 #include "Display.h"
 #include "Game.h"
+#include "Gamepad.h"
 #include "Input.h"
 #include "Textures.h"
 #include "Missions.h"
@@ -100,6 +101,7 @@ extern "C" __declspec(dllexport) void __cdecl RequiemStart()
     Textures::Install();
     // Player reads g_pGameData in ZLevelList::Begin: before Missions hooks that function.
     Player::Install();
+    Gamepad::Install();
     Missions::Install();
     Actors::Install();
     FreeCam::Install();

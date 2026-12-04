@@ -70,6 +70,7 @@ add_library(Requiem SHARED
     src/requiem/Mods.cpp
     src/requiem/Fxaa.cpp
     src/requiem/Detail.cpp
+    src/requiem/Gamepad.cpp
     ${minhook_SOURCE_DIR}/src/buffer.c
     ${minhook_SOURCE_DIR}/src/hook.c
     ${minhook_SOURCE_DIR}/src/trampoline.c

@@ -45,6 +45,12 @@ struct Settings
     bool actorLabels = false;      // every actor's name over his head, in the world
     float actorLabelRange = 40.f;  // metres
 
+    // [Gamepad]
+    bool gamepad = true;           // an XInput controller plays the game as keyboard and mouse
+    int gamepadLookSpeed = 100;    // right stick, in percent (100 = 1500 mouse counts a second at full tilt)
+    bool gamepadInvertY = false;   // right stick pushed up looks down
+    std::string gamepadTestScript; // automated tests only: a scripted controller (never saved)
+
     // [Keys] (Windows virtual-key codes, 0 = none)
     int keyGodMode = 0x61;         // numeric keypad 1
     int keyInvisible = 0x62;       // 2

@@ -1,4 +1,5 @@
 #include "Input.h"
+#include "Gamepad.h"
 #include "Log.h"
 #include "Overlay.h"
 #include "Render.h"
@@ -24,8 +25,10 @@ namespace
     using FnGetDeviceState = HRESULT(__stdcall*)(IDirectInputDevice8A*, DWORD, void*);
     using FnGetDeviceData = HRESULT(__stdcall*)(IDirectInputDevice8A*, DWORD, DIDEVICEOBJECTDATA*, DWORD*, DWORD);
     using FnGetCapabilities = HRESULT(__stdcall*)(IDirectInputDevice8A*, DIDEVCAPS*);
-    FnGetDeviceState o_GetDeviceState = nullptr;
-    FnGetDeviceData o_GetDeviceData = nullptr;
+    // dinput8 gives the keyboard its own implementation of these two (another table of
+    // functions than the mouse's): each is hooked on its own.
+    FnGetDeviceState o_GetDeviceState = nullptr, o_GetDeviceStateKeyboard = nullptr;
+    FnGetDeviceData o_GetDeviceData = nullptr, o_GetDeviceDataKeyboard = nullptr;
 
     enum class Kind { Unknown, Mouse, Keyboard, Other };
 
@@ -78,24 +81,39 @@ namespace
         g_mouse.y = std::clamp(g_mouse.y + dy * speed, 0.f, h - 1.f);
     }
 
-    HRESULT __stdcall h_GetDeviceState(IDirectInputDevice8A* device, DWORD size, void* data)
+    HRESULT AfterGetDeviceState(IDirectInputDevice8A* device, DWORD size, void* data, HRESULT result)
     {
-        const HRESULT result = o_GetDeviceState(device, size, data);
         if (FAILED(result) || !data)
             return result;
         const Kind kind = KindOf(device);
         if (kind == Kind::Mouse && (size == sizeof(DIMOUSESTATE) || size == sizeof(DIMOUSESTATE2)))
         {
             g_mouseSeen = true;
+            // The controller's right stick and buttons, added to the mouse's own.
+            const Gamepad::Mouse pad = Gamepad::TakeMouse();
+            const bool* padKeys = Gamepad::Keys();
             if (Overlay::IsOpen())
             {
                 const auto* state = static_cast<const DIMOUSESTATE*>(data);
                 std::lock_guard<std::mutex> guard(g_lock);
-                Move(state->lX, state->lY);
-                g_mouse.wheel += state->lZ / static_cast<float>(WHEEL_DELTA);
+                Move(state->lX + pad.dx, state->lY + pad.dy);
+                g_mouse.wheel += state->lZ / static_cast<float>(WHEEL_DELTA) + pad.wheel;
                 for (int i = 0; i < 3; ++i)
-                    g_mouse.buttons[i] = (state->rgbButtons[i] & 0x80) != 0;
+                    g_mouse.buttons[i] = (state->rgbButtons[i] & 0x80) != 0 || pad.buttons[i];
+                // A clicks in Requiem's menu.
+                if (padKeys && (padKeys[DIK_RETURN] || padKeys[DIK_E]))
+                    g_mouse.buttons[0] = true;
                 std::memset(data, 0, size);
+            }
+            else if (!g_look)
+            {
+                auto* state = static_cast<DIMOUSESTATE*>(data);
+                state->lX += pad.dx;
+                state->lY += pad.dy;
+                state->lZ += pad.wheel * WHEEL_DELTA;
+                for (int i = 0; i < 3; ++i)
+                    if (pad.buttons[i])
+                        state->rgbButtons[i] = 0x80;
             }
             else if (g_look)
             {
@@ -109,18 +127,55 @@ namespace
         }
         else if (kind == Kind::Keyboard && Taken())
             std::memset(data, 0, size);
+        else if (kind == Kind::Keyboard && size >= 256)
+        {
+            // Read whole (the menus do): the controller's keys are held like the keyboard's.
+            if (const bool* held = Gamepad::Keys())
+                for (int key = 0; key < 256; ++key)
+                    if (held[key])
+                        static_cast<uint8_t*>(data)[key] = 0x80;
+        }
         return result;
     }
 
-    HRESULT __stdcall h_GetDeviceData(IDirectInputDevice8A* device, DWORD objectSize, DIDEVICEOBJECTDATA* items,
-                                      DWORD* count, DWORD flags)
+    // The keys the controller holds as the game last saw them: a change becomes a key event.
+    bool g_padSent[256]{};
+    DWORD g_padSequence = 0x40000000;
+
+    // Appends the controller's key changes to the events DirectInput returned, as far as the
+    // caller's buffer allows (the rest go out on the next call).
+    void AddPadKeys(DWORD objectSize, DIDEVICEOBJECTDATA* items, DWORD capacity, DWORD* count)
     {
-        const HRESULT result = o_GetDeviceData(device, objectSize, items, count, flags);
+        const bool* held = Gamepad::Keys();
+        static const bool none[256] = {};
+        if (!held)
+            held = none;
+        for (int key = 0; key < 256 && *count < capacity; ++key)
+        {
+            if (held[key] == g_padSent[key])
+                continue;
+            auto& item = *reinterpret_cast<DIDEVICEOBJECTDATA*>(reinterpret_cast<uint8_t*>(items) + *count * objectSize);
+            std::memset(&item, 0, objectSize);
+            item.dwOfs = static_cast<DWORD>(key);
+            item.dwData = held[key] ? 0x80 : 0x00;
+            item.dwTimeStamp = GetTickCount();
+            item.dwSequence = ++g_padSequence;
+            g_padSent[key] = held[key];
+            ++*count;
+        }
+    }
+
+    HRESULT AfterGetDeviceData(IDirectInputDevice8A* device, DWORD objectSize, DIDEVICEOBJECTDATA* items,
+                               DWORD* count, DWORD flags, DWORD capacity, HRESULT result)
+    {
         if (FAILED(result) || !count)
             return result;
         const Kind kind = KindOf(device);
         if (kind == Kind::Mouse)
             g_mouseSeen = true;
+        if (kind == Kind::Keyboard && !Taken() && items && !(flags & DIGDD_PEEK) &&
+            objectSize >= sizeof(DIDEVICEOBJECTDATA_DX3))
+            AddPadKeys(objectSize, items, capacity, count);
         if ((kind != Kind::Mouse && kind != Kind::Keyboard) || !Taken())
             return result;
         const bool menu = Overlay::IsOpen();
@@ -165,6 +220,32 @@ namespace
         return result == DI_BUFFEROVERFLOW ? DI_OK : result;
     }
 
+    HRESULT __stdcall h_GetDeviceState(IDirectInputDevice8A* device, DWORD size, void* data)
+    {
+        return AfterGetDeviceState(device, size, data, o_GetDeviceState(device, size, data));
+    }
+
+    HRESULT __stdcall h_GetDeviceStateKeyboard(IDirectInputDevice8A* device, DWORD size, void* data)
+    {
+        return AfterGetDeviceState(device, size, data, o_GetDeviceStateKeyboard(device, size, data));
+    }
+
+    HRESULT __stdcall h_GetDeviceData(IDirectInputDevice8A* device, DWORD objectSize, DIDEVICEOBJECTDATA* items,
+                                      DWORD* count, DWORD flags)
+    {
+        const DWORD capacity = count ? *count : 0;
+        return AfterGetDeviceData(device, objectSize, items, count, flags, capacity,
+                                  o_GetDeviceData(device, objectSize, items, count, flags));
+    }
+
+    HRESULT __stdcall h_GetDeviceDataKeyboard(IDirectInputDevice8A* device, DWORD objectSize,
+                                              DIDEVICEOBJECTDATA* items, DWORD* count, DWORD flags)
+    {
+        const DWORD capacity = count ? *count : 0;
+        return AfterGetDeviceData(device, objectSize, items, count, flags, capacity,
+                                  o_GetDeviceDataKeyboard(device, objectSize, items, count, flags));
+    }
+
     bool Hook(void* target, void* detour, void** original, const char* name)
     {
         MH_STATUS s = MH_CreateHook(target, detour, original);
@@ -199,6 +280,19 @@ bool Input::Install()
              Hook(table[VT_GET_DEVICE_DATA], reinterpret_cast<void*>(&h_GetDeviceData),
                   reinterpret_cast<void**>(&o_GetDeviceData), "IDirectInputDevice8::GetDeviceData");
         mouse->Release();
+        IDirectInputDevice8A* keyboard = nullptr;
+        if (SUCCEEDED(direct->CreateDevice(GUID_SysKeyboard, &keyboard, nullptr)))
+        {
+            // Hooked only where the keyboard does not share the mouse's functions.
+            void** keys = *reinterpret_cast<void***>(keyboard);
+            if (keys[VT_GET_DEVICE_STATE] != table[VT_GET_DEVICE_STATE])
+                ok &= Hook(keys[VT_GET_DEVICE_STATE], reinterpret_cast<void*>(&h_GetDeviceStateKeyboard),
+                           reinterpret_cast<void**>(&o_GetDeviceStateKeyboard), "IDirectInputDevice8::GetDeviceState (kb)");
+            if (keys[VT_GET_DEVICE_DATA] != table[VT_GET_DEVICE_DATA])
+                ok &= Hook(keys[VT_GET_DEVICE_DATA], reinterpret_cast<void*>(&h_GetDeviceDataKeyboard),
+                           reinterpret_cast<void**>(&o_GetDeviceDataKeyboard), "IDirectInputDevice8::GetDeviceData (kb)");
+            keyboard->Release();
+        }
     }
     direct->Release();
     return ok;

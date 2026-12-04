@@ -62,6 +62,10 @@ and an in-game menu, without touching a single game file.**
   the image. Requiem keeps the original 4:3 vertical view and widens the sides instead.
 - 🎛️ **An in-game menu (F9), driven with the mouse.** A bar of tabs along the top of the screen, as in ZHMModSDK,
   with the game running behind it — nothing is dimmed or blurred, and Hitman stays still while it is open.
+- 🎮 **Play with an Xbox controller** (or any XInput controller): left stick to walk (all the way to run), right
+  stick to look, triggers to fire, the buttons on the game's own actions — and the d-pad, A and B in the menus,
+  from the profile screen to the mission. Look speed and inverted look in the *Settings* tab, the layout shown
+  there.
 - ⏭️ **Skip the videos** at start-up, all of them or by name.
 - 🖥️ **Borderless window** — in windowed mode the title bar and frame go, the window is centred on its screen:
   at the screen's resolution it covers it exactly, with no display mode change and an instant Alt+Tab.
@@ -88,7 +92,7 @@ and an in-game menu, without touching a single game file.**
 | **Actors** | Everyone in the mission by a readable name (search by name or group, filter by kind, hide the dead), sorted by distance; for the one selected: kill, knock out, heal, bring to 47, go to them, watch with the free camera; knock out or kill the whole list; names in the world and their range |
 | **Display** | Resolution (the same list as the game's Options menu) with an *Apply* button, the Hor+ switch, anisotropic filtering, HD textures and their dump, and the size of the game's interface (applied at once) |
 | **Videos** | Skip every video, or a list of the ones to skip |
-| **Settings** | Every shortcut key (click, then press the new key), frame counter, menu scale, background running |
+| **Settings** | Every shortcut key (click, then press the new key), frame counter, menu scale, background running, the controller (on or off, look speed, inverted look, button layout) |
 | **Console** | Requiem's log, live |
 | **About** | Credits and licences |
 
@@ -135,6 +139,9 @@ Everything is in `Requiem\requiem.ini`, written by the *Settings* tab; the log i
 | `[Graphics]` | `antialiasing` | `1` | FXAA on the scene in missions; `0` to turn it off |
 | `[Graphics]` | `detail_distance_percent` | `200` | Level-of-detail distances in percent of the game's (`100` to `400`) |
 | `[Graphics]` | `shadow_resolution` | `1024` | Size of the character shadow maps: `256` (the game's), `512`, `1024`, `2048` |
+| `[Gamepad]` | `enabled` | `1` | Play with an XInput controller (Xbox and the like) |
+| `[Gamepad]` | `look_speed_percent` | `100` | Speed of the right stick (`10` to `400`) |
+| `[Gamepad]` | `invert_y` | `0` | Push the right stick up to look down |
 | `[Videos]` | `skip` | *(empty)* | `*` for every video, or names separated by commas |
 | `[Overlay]` | `key` | `120` (F9) | Virtual-key code that opens the menu |
 | `[Overlay]` | `show_fps` | `0` | Frame counter while the menu is closed |
@@ -162,8 +169,15 @@ The resolution itself stays where the game keeps it: `Resolution` in `HitmanBloo
   window's place on screen (left, centre or right; top, centre or bottom), and moves the mouse's hit tests by the
   inverse transform so that a click lands on what is drawn. The HUD's own sprites (`ZOSD`) keep their size in each
   sprite, not in a matrix: Requiem enlarges that, and the draw buffer, which renders later, sees it.
-- **Mouse.** `IDirectInputDevice8::GetDeviceState` and `GetDeviceData` are hooked: while the menu is open, the
-  mouse's moves drive Requiem's cursor and the game gets an empty state.
+- **Mouse and keyboard.** `IDirectInputDevice8::GetDeviceState` and `GetDeviceData` are hooked: while the menu is
+  open, the mouse's moves drive Requiem's cursor and the game gets an empty state.
+- **Controller.** The PC version keeps an option for a game controller (`UseGameController`), but binds only the
+  two sticks to it and swaps the PC menus for the console ones, which do not work on PC. Requiem leaves it off
+  and reads the controller through XInput once a frame, then plays it as the keyboard and mouse the PC version is
+  built for: the keys it holds are added to the keyboard's buffered events (`GetDeviceData`, which the game and
+  its menus read through their key bindings), the right stick and the triggers to the mouse's state. dinput8
+  gives the keyboard its own implementation of those functions, so the keyboard's are hooked apart from the
+  mouse's.
 - **Textures.** `IDirect3DDevice9::SetSamplerState` turns every linear minification filter into an anisotropic
   one. `SetTexture` hashes each texture the first time it is bound (its size, format and first level) and, when
   `replace\<hash>.dds` exists, binds a MANAGED texture built from it instead — attached to the game's texture so
@@ -232,7 +246,7 @@ not apply to the Steam build, which is why Requiem only works with byte patterns
 
 1. **Foundation** — loader, hooks, menu, pattern scanner. ✅
 2. **Widescreen and 4K** — every resolution ✅, Hor+ ✅, change from the menu ✅, HUD and menus scaled ✅, the
-   screen's resolution on first start ✅, mouse in the menu ✅, borderless window ✅; next: controllers.
+   screen's resolution on first start ✅, mouse in the menu ✅, borderless window ✅, Xbox controller ✅.
 3. **Graphics** — 16× anisotropic filtering ✅, HD texture replacement (dump, upscale, reload) ✅, anti-aliasing
    (FXAA) ✅, sharper character shadows ✅, level of detail kept farther ✅; next: 2048 px textures for the large surfaces.
 4. **Ray tracing (experimental)** — RTX Remix targets fixed-function DirectX 8/9 games and Blood Money uses

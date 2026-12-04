@@ -101,6 +101,10 @@ void Config::Load(const std::wstring& folder)
     s.freeCamSpeed = ReadFloat(L"Player", L"free_camera_speed", s.freeCamSpeed);
     s.freeCamSensitivity = ReadFloat(L"Player", L"free_camera_sensitivity", s.freeCamSensitivity);
     s.freeCamFreeze = ReadInt(L"Player", L"free_camera_freeze", s.freeCamFreeze) != 0;
+    s.gamepad = ReadInt(L"Gamepad", L"enabled", s.gamepad) != 0;
+    s.gamepadLookSpeed = ReadInt(L"Gamepad", L"look_speed_percent", s.gamepadLookSpeed);
+    s.gamepadInvertY = ReadInt(L"Gamepad", L"invert_y", s.gamepadInvertY) != 0;
+    s.gamepadTestScript = ReadText(L"Gamepad", L"test_script", s.gamepadTestScript);
     s.actorLabels = ReadInt(L"Actors", L"labels", s.actorLabels) != 0;
     s.actorLabelRange = ReadFloat(L"Actors", L"label_range", s.actorLabelRange);
     for (const KeyBinding& b : BINDINGS)
@@ -157,6 +161,9 @@ void Config::Save()
     swprintf_s(number, L"%.3f", s.freeCamSensitivity);
     WriteValue(L"Player", L"free_camera_sensitivity", number);
     WriteValue(L"Player", L"free_camera_freeze", s.freeCamFreeze ? L"1" : L"0");
+    WriteValue(L"Gamepad", L"enabled", s.gamepad ? L"1" : L"0");
+    WriteValue(L"Gamepad", L"look_speed_percent", std::to_wstring(s.gamepadLookSpeed));
+    WriteValue(L"Gamepad", L"invert_y", s.gamepadInvertY ? L"1" : L"0");
     WriteValue(L"Actors", L"labels", s.actorLabels ? L"1" : L"0");
     swprintf_s(number, L"%.0f", s.actorLabelRange);
     WriteValue(L"Actors", L"label_range", number);

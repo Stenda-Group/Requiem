@@ -11,6 +11,7 @@
 #include "Player.h"
 #include "Actors.h"
 #include "Fxaa.h"
+#include "Gamepad.h"
 #include "FreeCam.h"
 #include "Mods.h"
 
@@ -444,6 +445,13 @@ namespace
                 Row("HD textures", "%s", t.available ? "Off" : "None installed");
         }
         Row("Missions", "%s", Config::Get().unlockMissions ? "All unlocked" : "The profile's progress");
+        {
+            const Gamepad::Status pad = Gamepad::Get();
+            Row("Controller", "%s", !Config::Get().gamepad ? "Off"
+                                    : !pad.available     ? "XInput unavailable"
+                                    : pad.connected      ? "Connected"
+                                                         : "None connected");
+        }
 
         SectionTitle("Performance");
         ImGui::PushFont(g_fontTitle);
@@ -996,6 +1004,35 @@ namespace
         ImGui::Checkbox("Unlock every mission", &settings.unlockMissions);
         Note("The mission list shows all thirteen missions, whatever the profile has completed. "
              "Nothing is written to the profile. Takes effect the next time the list opens.");
+
+        SectionTitle("Controller");
+        {
+            const Gamepad::Status pad = Gamepad::Get();
+            ImGui::Checkbox("Play with an Xbox controller (or any XInput controller)", &settings.gamepad);
+            if (pad.available)
+            {
+                ImGui::SameLine();
+                Pill(pad.connected ? "connected" : "none connected", RED_SOFT);
+            }
+            RowLabel("Look speed");
+            ImGui::SetNextItemWidth(Em() * 12.f);
+            ImGui::SliderInt("##look", &settings.gamepadLookSpeed, 10, 400, "%d %%");
+            ImGui::Checkbox("Invert the vertical look", &settings.gamepadInvertY);
+            Note("The controller presses the game's own keys and moves its mouse: its default PC controls, "
+                 "the menus included. Switching it on or off takes effect the next time the game starts.");
+            if (ImGui::BeginTable("##layout", 2, ImGuiTableFlags_SizingFixedFit))
+            {
+                for (const char* const* l = Gamepad::Layout(); l[0]; l += 2)
+                {
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0);
+                    ImGui::TextDisabled("%s", l[0]);
+                    ImGui::TableSetColumnIndex(1);
+                    ImGui::TextUnformatted(l[1]);
+                }
+                ImGui::EndTable();
+            }
+        }
 
         SectionTitle("Mods");
         {
