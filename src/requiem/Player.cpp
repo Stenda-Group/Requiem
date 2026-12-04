@@ -391,11 +391,20 @@ void Player::Frame()
     if (uint8_t* engine = EngineData(); engine && g.infAmmoOffset)
         Keep(reinterpret_cast<bool*>(engine + g.infAmmoOffset), s.infiniteAmmo, g_wroteAmmo, true);
 
+    // Photo mode: the game almost stopped while the free camera flies (the camera keeps its
+    // own clock). The time multiplier is applied once by the engine, so only on a change.
+    static bool frozen = false;
+    const bool freeze = s.freeCam && s.freeCamFreeze && InMission();
+    if (freeze != frozen)
+    {
+        frozen = freeze;
+        g_applyTime = true;
+    }
     if (g_applyTime)
     {
         if (uint8_t* sys = SysInterface(); sys && g.timeOffset)
         {
-            *reinterpret_cast<float*>(sys + g.timeOffset) = s.timeScale > 0.f ? s.timeScale : 1.f;
+            *reinterpret_cast<float*>(sys + g.timeOffset) = frozen ? 0.001f : s.timeScale > 0.f ? s.timeScale : 1.f;
             g_applyTime = false;
         }
     }

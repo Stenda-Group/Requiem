@@ -251,6 +251,20 @@ void FreeCam::Frame()
     }
     Input::SetLook(s.freeCam);
 
+    // P: the game stands still or goes on (photo mode).
+    static bool wasDown = false;
+    DWORD process = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &process);
+    const bool down = g_flight.flying && !Overlay::IsOpen() && !Overlay::CapturingKey() &&
+                      process == GetCurrentProcessId() && (GetAsyncKeyState('P') & 0x8000) != 0;
+    if (down && !wasDown)
+    {
+        s.freeCamFreeze = !s.freeCamFreeze;
+        Overlay::Notify(s.freeCamFreeze ? "Game frozen" : "Game running");
+        Log::Write("Free camera: game %s", s.freeCamFreeze ? "frozen" : "running");
+    }
+    wasDown = down;
+
     if (InterlockedExchange(&g_bring, 0) && g_flight.flying)
     {
         // His eyes where the camera is: the feet 1.6 m lower.

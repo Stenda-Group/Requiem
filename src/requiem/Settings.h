@@ -35,6 +35,7 @@ struct Settings
     bool freeCam = false;          // the free camera flies (never saved: off at every start)
     float freeCamSpeed = 500.f;    // centimetres per second (Shift: x 4, Alt: / 4, wheel: changes it)
     float freeCamSensitivity = 0.1f; // degrees per mouse count
+    bool freeCamFreeze = false;    // the game stands still while the free camera flies (photo mode); P switches it
 
     // [Actors]
     bool actorLabels = false;      // every actor's name over his head, in the world

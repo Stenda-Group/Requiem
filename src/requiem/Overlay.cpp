@@ -639,13 +639,14 @@ namespace
         ImGui::SameLine();
         ImGui::SetNextItemWidth(Em() * 9.f);
         ImGui::SliderFloat("##freecamspeed", &settings.freeCamSpeed, 25.f, 5000.f, "%.0f cm/s", ImGuiSliderFlags_Logarithmic);
+        ImGui::Checkbox("Freeze the game while flying", &settings.freeCamFreeze);
         RowLabel("Mouse sensitivity");
         ImGui::SetNextItemWidth(Em() * 12.f);
         ImGui::SliderFloat("##freecamsens", &settings.freeCamSensitivity, 0.02f, 0.5f, "%.2f");
         Note(!FreeCam::Available() ? "The game's camera was not found in this build."
              : "The view leaves 47: the mouse turns it, W/Z S A/Q D move it, Space and C go up and down, Shift "
-               "is faster and Alt slower, the wheel sets the speed. 47 waits where he is; the teleport key puts "
-               "him under the camera. Off again at every start.");
+               "is faster and Alt slower, the wheel sets the speed, P freezes the game. 47 waits where he is; the teleport key "
+               "puts him under the camera. Off again at every start.");
 
         SectionTitle("Time");
         RowLabel("Game speed");

@@ -43,7 +43,8 @@ and an in-game menu, without touching a single game file.**
 - 👥 **Actors** — everyone in the mission, listed with kind, state, health and distance: kill, knock out, bring
   to 47 or go to them; their names can be shown over their heads, in the world.
 - 🎥 **Free camera** — the view leaves 47 and flies anywhere, through walls: mouse to look, keys to move, wheel
-  for the speed; 47 waits, and the teleport key puts him under the camera.
+  for the speed; P freezes the game (photo mode, with *Hide the HUD*); 47 waits, and the teleport key puts him
+  under the camera.
 - 📐 **Hor+ field of view.** The engine fixes the horizontal angle, so a wider screen crops the top and bottom of
   the image. Requiem keeps the original 4:3 vertical view and widens the sides instead.
 - 🎛️ **An in-game menu (F9), driven with the mouse.** A bar of tabs along the top of the screen, as in ZHMModSDK,
@@ -104,6 +105,7 @@ Everything is in `Requiem\requiem.ini`, written by the *Settings* tab; the log i
 | `[Player]` | `noclip_speed` | `400` | No clip speed (Shift: × 3); no clip itself is off at every start |
 | `[Player]` | `free_camera_speed` | `500` | Free camera speed in cm/s (Shift: × 4, Alt: ÷ 4, the wheel changes it) |
 | `[Player]` | `free_camera_sensitivity` | `0.1` | Degrees per mouse count |
+| `[Player]` | `free_camera_freeze` | `0` | The game stands still while the free camera flies (P switches it) |
 | `[Actors]` | `labels`, `label_range` | `0`, `40` | Every actor's name over his head, up to this distance in metres |
 | `[Keys]` | `god_mode` … `free_camera` | numpad 1 to 9 | Shortcut keys of the player options, the HUD and the free camera; `0` for none |
 | `[Display]` | `hor_plus` | `1` | Hor+ field of view on wide screens |
