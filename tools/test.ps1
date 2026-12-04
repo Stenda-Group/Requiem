@@ -10,6 +10,7 @@ param(
     [int]$Timeout = 60,
     [switch]$Fullscreen,
     [switch]$Menu,
+    [switch]$Close,        # after the screenshot, asks the game to quit (WM_CLOSE, no key) and checks it exits cleanly
     [string]$Resolution,   # "3440x1440": replaces Resolution in HitmanBloodMoney.ini
     [string]$Keys,         # "8:DOWN 0.4:SPACE 1:CLICK@290,290 1:MOVE@300,0 …": seconds to wait, then a key, a click or a relative mouse move
                            # (coordinates in the game image); F12 takes the screenshot
@@ -172,6 +173,12 @@ try {
             (Select-String -Path $log -Pattern 'Screenshot \d' -Quiet)) { Start-Sleep -Milliseconds 500; break }
     }
     if (-not $seen) { 'The game did not start (did Steam open a window?).' }
+    if ($Close) {
+        foreach ($p in @(Get-Process HitmanBloodMoney -ErrorAction SilentlyContinue)) {
+            [void]$p.CloseMainWindow()
+            if ($p.WaitForExit(20000)) { "Closed: exit code $($p.ExitCode)" } else { "Closed: still running after 20 s" }
+        }
+    }
 } finally {
     Get-Process HitmanBloodMoney -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Milliseconds 300
