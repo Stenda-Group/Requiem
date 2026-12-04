@@ -40,4 +40,7 @@ namespace Display
     const char* Aspect(uint32_t width, uint32_t height);
     void Request(Mode mode);                // applied on the next frame, as the game's menu does
     float HorPlusFactor();                  // 1 when the screen is not wider than 4:3
+    // Scales of the world view's projection (1 / tan of the horizontal and vertical half
+    // angles), Hor+ included; false before the first frame of a level.
+    bool Projection(float& sx, float& sy);
 }

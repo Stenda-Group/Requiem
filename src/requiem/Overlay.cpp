@@ -756,6 +756,11 @@ namespace
         }
         ImGui::SameLine();
         ImGui::Checkbox("Hide the dead", &g_actorsAliveOnly);
+        Settings& settings = Config::Get();
+        ImGui::Checkbox("Names in the world", &settings.actorLabels);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(Em() * 9.f);
+        ImGui::SliderFloat("##labelrange", &settings.actorLabelRange, 5.f, 150.f, "up to %.0f m");
 
         const Actors::Info* selected = nullptr;
         const float tableHeight = Em() * 16.f;
@@ -1230,6 +1235,50 @@ namespace
     }
 }
 
+namespace
+{
+    // Each actor's name over his head, drawn behind Requiem's windows: the game's camera
+    // (FreeCam::View: rows forward, up, right) and the projection of its view (Display).
+    void ActorLabels()
+    {
+        const Settings& s = Config::Get();
+        if (!s.actorLabels || !Player::InMission())
+            return;
+        float cm[9], cp[3], sx = 0.f, sy = 0.f;
+        if (!FreeCam::View(cm, cp) || !Display::Projection(sx, sy))
+            return;
+        const ImVec2 screen = ImGui::GetIO().DisplaySize;
+        ImDrawList* list = ImGui::GetBackgroundDrawList();
+        const float pad = Em() * 0.25f;
+        std::vector<Actors::Info> all = Actors::Snapshot();
+        // The farthest first: the nearest names end up on top.
+        std::sort(all.begin(), all.end(), [](const Actors::Info& a, const Actors::Info& b) { return a.distance > b.distance; });
+        for (const Actors::Info& a : all)
+        {
+            if (a.distance > s.actorLabelRange)
+                continue;
+            const float d[3] = {a.pos[0] - cp[0], a.pos[1] + 195.f - cp[1], a.pos[2] - cp[2]};
+            const float z = d[0] * cm[0] + d[1] * cm[1] + d[2] * cm[2];
+            if (z < 30.f)
+                continue; // behind the camera, or in its face
+            const float x = (d[0] * cm[6] + d[1] * cm[7] + d[2] * cm[8]) / z * sx;
+            const float y = (d[0] * cm[3] + d[1] * cm[4] + d[2] * cm[5]) / z * sy;
+            if (std::fabs(x) > 1.1f || std::fabs(y) > 1.1f)
+                continue;
+            char text[160];
+            sprintf_s(text, "%s  %s  %.0f m", a.ShortName(), Actors::KindName(a.kind), a.distance);
+            const ImVec2 size = ImGui::CalcTextSize(text);
+            const ImVec2 at(std::floor(screen.x * 0.5f * (1.f + x) - size.x * 0.5f),
+                            std::floor(screen.y * 0.5f * (1.f - y) - size.y));
+            list->AddRectFilled(ImVec2(at.x - pad * 2.f, at.y - pad), ImVec2(at.x + size.x + pad * 2.f, at.y + size.y + pad),
+                                IM_COL32(10, 10, 12, 170), pad * 2.f);
+            const ImVec4 colour = a.state == int(Actors::State::Awake) ? ImVec4(0.92f, 0.92f, 0.94f, 1.f)
+                                                                         : StateColor(a.state);
+            list->AddText(at, ImGui::ColorConvertFloat4ToU32(colour), text);
+        }
+    }
+}
+
 void Overlay::Draw(IDirect3DDevice9* device)
 {
     if (!g_ready)
@@ -1263,7 +1312,8 @@ void Overlay::Draw(IDirect3DDevice9* device)
         SelectTab(g_tab + 1);
 
     CaptureKey();
-    if (!g_open && g_openAnim <= 0.f && !settings.showFps && g_noticeTime <= 0.f)
+    if (!g_open && g_openAnim <= 0.f && !settings.showFps && g_noticeTime <= 0.f &&
+        !(settings.actorLabels && Player::InMission()))
         return;
 
     ImGui_ImplDX9_NewFrame();
@@ -1291,6 +1341,7 @@ void Overlay::Draw(IDirect3DDevice9* device)
     g_toastTime = std::max(0.f, g_toastTime - dt);
     g_noticeTime = std::max(0.f, g_noticeTime - dt);
 
+    ActorLabels();
     if (g_openAnim > 0.f)
         MainWindow(dt);
     else

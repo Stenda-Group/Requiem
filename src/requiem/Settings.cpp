@@ -96,6 +96,8 @@ void Config::Load(const std::wstring& folder)
     s.noclipSpeed = ReadFloat(L"Player", L"noclip_speed", s.noclipSpeed);
     s.freeCamSpeed = ReadFloat(L"Player", L"free_camera_speed", s.freeCamSpeed);
     s.freeCamSensitivity = ReadFloat(L"Player", L"free_camera_sensitivity", s.freeCamSensitivity);
+    s.actorLabels = ReadInt(L"Actors", L"labels", s.actorLabels) != 0;
+    s.actorLabelRange = ReadFloat(L"Actors", L"label_range", s.actorLabelRange);
     for (const KeyBinding& b : BINDINGS)
         s.*b.key = ReadInt(b.section, b.name, s.*b.key);
     s.overlayKey = ReadInt(L"Overlay", L"key", s.overlayKey);
@@ -145,6 +147,9 @@ void Config::Save()
     WriteValue(L"Player", L"free_camera_speed", number);
     swprintf_s(number, L"%.3f", s.freeCamSensitivity);
     WriteValue(L"Player", L"free_camera_sensitivity", number);
+    WriteValue(L"Actors", L"labels", s.actorLabels ? L"1" : L"0");
+    swprintf_s(number, L"%.0f", s.actorLabelRange);
+    WriteValue(L"Actors", L"label_range", number);
     for (const KeyBinding& b : BINDINGS)
         WriteValue(b.section, b.name, std::to_wstring(s.*b.key));
     WriteValue(L"Overlay", L"key", std::to_wstring(s.overlayKey));

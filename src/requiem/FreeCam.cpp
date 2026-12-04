@@ -264,3 +264,24 @@ void FreeCam::BringHitman()
 {
     InterlockedExchange(&g_bring, 1);
 }
+
+bool FreeCam::View(float mat[9], float pos[3])
+{
+    if (!g_getRootTM || !Player::InMission())
+        return false;
+    __try
+    {
+        uint8_t* data = Player::GameData();
+        uint8_t* main = data ? *reinterpret_cast<uint8_t**>(data + MAIN_CAMERA) : nullptr;
+        void* camera = main ? *reinterpret_cast<void**>(main + CAMERA_CONTROL) : nullptr;
+        void* geom = camera ? *reinterpret_cast<void**>(static_cast<uint8_t*>(camera) + CAMERA_GEOM) : nullptr;
+        if (!geom)
+            return false;
+        g_getRootTM(geom, mat, pos);
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}

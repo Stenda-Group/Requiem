@@ -58,6 +58,8 @@ namespace
     bool g_engineListLogged = false;
     bool g_requestPending = false;
     Display::Mode g_request;
+    // The world view's projection scales (1 / tan of the half angles), as last drawn.
+    float g_projection[2] = {};
 
     uint32_t AspectIndex(uint32_t width, uint32_t height)
     {
@@ -103,17 +105,21 @@ namespace
                                  int infiniteFar, int firstPerson)
     {
         o_Projection(engine, edx, m, camera, viewport, infiniteFar, firstPerson);
-        if (!Config::Get().horPlus || !m || !viewport || m[11] != 1.0f)
-            return; // setting off, or orthographic projection
+        if (!m || !viewport || m[11] != 1.0f)
+            return; // orthographic projection
 
         // Only views the size of the screen: a light's shadow map also goes through here,
         // with its own size, and must not be distorted.
         const auto& state = Render::Get();
         if (viewport[2] - viewport[0] != state.width || viewport[3] - viewport[1] != state.height)
             return;
-        const float k = Display::HorPlusFactor();
-        if (k <= 1.001f)
+        if (!Config::Get().horPlus || Display::HorPlusFactor() <= 1.001f)
+        {
+            if (!firstPerson)
+                g_projection[0] = m[0], g_projection[1] = m[5];
             return;
+        }
+        const float k = Display::HorPlusFactor();
 
         // The camera of the UI windows ("Welcome to the training mission"…) also goes
         // through here: exactly 45° and a far plane at 3,000, while the game's cameras see
@@ -134,6 +140,8 @@ namespace
         }
         m[0] /= k; // 1 / tan(horizontal angle / 2)
         m[5] /= k; // 1 / tan(vertical angle / 2)
+        if (!firstPerson)
+            g_projection[0] = m[0], g_projection[1] = m[5];
     }
 
     // The screen's modes, without duplicates, within what the engine's list can hold.
@@ -436,4 +444,11 @@ float Display::HorPlusFactor()
         return 1.f;
     const float k = (float(state.width) / float(state.height)) / (4.f / 3.f);
     return k > 1.f ? k : 1.f;
+}
+
+bool Display::Projection(float& sx, float& sy)
+{
+    sx = g_projection[0];
+    sy = g_projection[1];
+    return sx > 0.f && sy > 0.f;
 }

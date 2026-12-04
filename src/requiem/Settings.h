@@ -36,6 +36,10 @@ struct Settings
     float freeCamSpeed = 500.f;    // centimetres per second (Shift: x 4, Alt: / 4, wheel: changes it)
     float freeCamSensitivity = 0.1f; // degrees per mouse count
 
+    // [Actors]
+    bool actorLabels = false;      // every actor's name over his head, in the world
+    float actorLabelRange = 40.f;  // metres
+
     // [Keys] (Windows virtual-key codes, 0 = none)
     int keyGodMode = 0x61;         // numeric keypad 1
     int keyInvisible = 0x62;       // 2

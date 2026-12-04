@@ -28,4 +28,7 @@ namespace FreeCam
 
     // Puts 47 under the camera (next frame).
     void BringHitman();
+
+    // Where the game's camera is (free or not): rows forward, up, right; game thread only.
+    bool View(float mat[9], float pos[3]);
 }
