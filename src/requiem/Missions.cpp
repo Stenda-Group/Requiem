@@ -166,3 +166,19 @@ bool Missions::Applied()
 {
     return g_applied;
 }
+
+int Missions::Difficulty()
+{
+    if (!g_gameData || !g_levelLinking)
+        return -1;
+    __try
+    {
+        const uint8_t* game = *g_gameData;
+        const int difficulty = game ? *reinterpret_cast<const int*>(game + g_levelLinking + DIFFICULTY) : -1;
+        return difficulty >= 0 && difficulty <= 3 ? difficulty : -1;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return -1;
+    }
+}

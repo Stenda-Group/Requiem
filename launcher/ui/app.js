@@ -659,6 +659,7 @@ const SCHEMA = [
     ['Game.free_saves', 'toggle', 'saves', '1'],
     ['Game.trespass_hud', 'toggle', 'trespass', '1'],
     ['Game.suspicion_hud', 'toggle', 'suspicion', '1'],
+    ['Game.rating_hud', 'toggle', 'rating', '1'],
   ]],
   ['requiem', [
     ['Overlay.key', 'key', 'menukey', '120'],

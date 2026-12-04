@@ -11,6 +11,7 @@ struct Settings
     bool autoProfile = true;       // no profile screen: the last profile played (or a new one) is loaded
     bool freeSaves = true;         // saving in a mission as often as wanted, whatever the difficulty
     bool trespassHud = true;       // "Trespassing" on the screen while 47's clothes do not allow where he is
+    bool ratingHud = true;         // "Silent Assassin" on the screen, and what loses it, live
     bool suspicionHud = true;      // "Suspicious" / "Spotted" on the screen, from the game's suspicion meter
 
     // [Display]
@@ -70,6 +71,7 @@ struct Settings
     std::string gamepadInstinct = "left"; // the controller button held for Instinct ("" = none)
     std::string gamepadTestScript; // automated tests only: a scripted controller (never saved)
     std::string displayTestSwitch; // automated tests only: "<seconds>:<width>x<height>", a resolution change (never saved)
+    std::string ratingTest;        // automated tests only: "<seconds>:<reason>:<count>", a cost shown that many seconds into a mission (never saved)
     std::string playerTestNoclip;  // automated tests only: "<seconds>:<up>", no clip that many seconds into a mission, going up (never saved)
 
     // [Keys] (Windows virtual-key codes, 0 = none)

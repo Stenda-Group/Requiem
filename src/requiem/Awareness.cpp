@@ -27,7 +27,7 @@ namespace
     constexpr uint32_t OSD_SHOWN = 0x164;        // the suspicion meter as drawn, 0..100
     constexpr uint32_t OSD_TENSION = 0x168;      // the suspicion meter's target, 0..100
     constexpr uint32_t LEVEL_CONTROL = 0xA48;    // ZHM3GameData::m_pLevelControl
-    constexpr uint32_t WITNESSES = 0x488;        // its witnesses' REFTAB32 count
+    constexpr uint32_t WITNESSES = 0x488;        // its witnesses' REFTAB32 count (dead ones too)
     constexpr uint32_t ACTOR_OUTFIT = 0x904;     // ZREF to the actor's own outfit
     constexpr uint32_t ACTOR_TENSION = 0x92C;    // m_fTension, 0..100
     constexpr uint32_t ACTOR_SEEING = 0x99C;     // m_tBeganSeeingHitman, non-zero while he sees 47
@@ -36,6 +36,42 @@ namespace
     // ZHM3Actor's virtual functions (the order ReHitman gives, checked in the code).
     constexpr int SLOT_BONE_POS = 206;           // GetIKBonePos(int bone, ZVector3&)
     constexpr int SLOT_HEAD_BONE = 209;          // HeadBoneIndex()
+
+    // The witnesses the end of the mission counts (ZHM3LevelControl, the loop over its
+    // m_rtWitnesses): every one of the table who is not dead. The table's offset, its two
+    // walking functions and the actor's "is dead" are read out of that loop.
+    uint32_t g_witnessTable = 0, g_runFirst = 0, g_runNext = 0, g_isDead = 0;
+    using FnWitnessRef = void*(__cdecl*)(uint32_t ref); // the game's own ZGEOM::RefToPtr
+    FnWitnessRef g_witnessRef = nullptr;
+
+    int LiveWitnesses(uint8_t* level)
+    {
+        using FnRun = uint32_t(__thiscall*)(void* table, uint32_t* run);
+        using FnDead = bool(__thiscall*)(void* actor);
+        if (!g_witnessTable || !g_witnessRef)
+            return -1;
+        __try
+        {
+            void* table = level + g_witnessTable;
+            void** functions = *static_cast<void***>(table);
+            uint32_t run[8] = {};
+            reinterpret_cast<FnRun>(functions[g_runFirst / 4])(table, run);
+            uint32_t ref = reinterpret_cast<FnRun>(functions[g_runNext / 4])(table, run);
+            int count = 0;
+            for (int guard = 0; run[0] && guard < 1000; ++guard)
+            {
+                if (void* actor = g_witnessRef(ref))
+                    if (!reinterpret_cast<FnDead>((*static_cast<void***>(actor))[g_isDead / 4])(actor))
+                        ++count;
+                ref = reinterpret_cast<FnRun>(functions[g_runNext / 4])(table, run);
+            }
+            return count;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return -1;
+        }
+    }
 
     std::mutex g_lock;
     Awareness::Hitman g_state;
@@ -168,6 +204,23 @@ bool Awareness::Install()
             }
         g_refToPtr = reinterpret_cast<FnRefToPtr>(const_cast<uint8_t*>(f));
     }
+    // ZHM3LevelControl's end of mission: lea edi, [esi + table]; RunInitNxtRef; RunNxtRef;
+    // then for each: GeomRefToPtr, IsDead, inc witnesses.
+    if (const uint8_t* w = Pattern::Find(image,
+            "8D BE ?? ?? 00 00 3B FB 74 ?? 8B 17 8D 44 24 ?? 50 8B CF FF 52 ?? 8B 17 8D 44 24 ?? 50 8B CF FF 52 ?? "
+            "39 5C 24 ?? 74 ?? EB ?? 8D 49 00 50 E8 ?? ?? ?? ?? 83 C4 04 3B C3 75 01 CC 8B 10 8B C8 FF 92 ?? ?? 00 00 "
+            "84 C0 75 06 FF 05",
+            "ZHM3LevelControl witnesses"))
+    {
+        std::memcpy(&g_witnessTable, w + 2, 4);
+        g_runFirst = w[21];
+        g_runNext = w[33];
+        std::memcpy(&g_isDead, w + 65, 4);
+        g_witnessRef = reinterpret_cast<FnWitnessRef>(const_cast<uint8_t*>(Pattern::RelativeTarget(w + 46)));
+        if (g_witnessTable > 0x4000 || g_isDead > 0x1000 || (g_runFirst & 3) || (g_runNext & 3) || (g_isDead & 3))
+            g_witnessTable = 0;
+        Log::Write("Awareness: witnesses +%X (walk %X/%X, dead %X)", g_witnessTable, g_runFirst, g_runNext, g_isDead);
+    }
     if (!g_buffer)
         Log::Write("Awareness: no geometry buffer: nobody will be shown as able to unmask 47");
     return g_zones;
@@ -217,8 +270,13 @@ void Awareness::Frame()
                                                : Hitman::Alert::None;
         }
         int count = 0;
-        if (const auto* level = static_cast<const uint8_t*>(Deref(game, LEVEL_CONTROL)); level && Read(level + WITNESSES, count))
+        if (auto* level = static_cast<uint8_t*>(Deref(game, LEVEL_CONTROL)))
+        {
+            count = LiveWitnesses(level);
+            if (count < 0 && !Read(level + WITNESSES, count))
+                count = 0;
             state.witnesses = count >= 0 && count < 1000 ? count : 0;
+        }
     }
 
     float mat[9], centre[3], half = 0.f;

@@ -19,4 +19,7 @@ namespace Missions
 
     // True once the mission list has been opened with every mission shown.
     bool Applied();
+
+    // The difficulty being played: 0 Rookie, 1 Normal, 2 Expert, 3 Professional; -1 unknown.
+    int Difficulty();
 }

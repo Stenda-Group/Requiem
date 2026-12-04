@@ -127,7 +127,8 @@ typedef struct RequiemApi
     int (*Trespassing)(void);
     /* 1 while 47 wears someone else's clothes. */
     int (*Disguised)(void);
-    /* The witnesses the level counts (people who saw what they should not have). */
+    /* The witnesses the level counts (people who saw what they should not have), the living
+       ones, as the end of the mission counts them. */
     int (*Witnesses)(void);
     /* The actor's tension: 0 (calm) to 1 (alerted); -1 if the handle is not a live actor of the mission. */
     float (*ActorTension)(void* handle);

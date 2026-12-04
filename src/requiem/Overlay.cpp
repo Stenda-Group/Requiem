@@ -11,6 +11,7 @@
 #include "Player.h"
 #include "Actors.h"
 #include "Awareness.h"
+#include "Rating.h"
 #include "Developer.h"
 #include "Fxaa.h"
 #include "Gamepad.h"
@@ -1082,6 +1083,10 @@ namespace
         ImGui::Checkbox("Show when 47 is suspected", &settings.suspicionHud);
         Note("Above it, from the game's own suspicion meter: \"Suspicious\" once it turns yellow, "
              "\"Spotted\" in red when it is full.");
+        ImGui::Checkbox("Track Silent Assassin", &settings.ratingHud);
+        Note("Right above the health bar: \"Silent Assassin\" while the mission would still end with it, "
+             "then what cost it (witnesses, bodies found, caught on camera, people killed or hurt who were "
+             "not targets), counted as the game counts them at the end.");
         ImGui::Checkbox("Save as often as you like", &settings.freeSaves);
         Note("In a mission, Save in the pause menu no longer stops at the difficulty's limit (7 on Normal, "
              "3 on Expert). Professional keeps its rule: no saving.");
@@ -1686,6 +1691,67 @@ namespace
         return hostile ? "HOSTILE AREA" : "TRESPASSING";
     }
 
+    // The rating's name, then a short name for what costs it (Rating::Reason's order).
+    const char* SilentText()
+    {
+        const std::string language = Language();
+        if (language == "fr") return "ASSASSIN SILENCIEUX";
+        if (language == "es") return "ASESINO SILENCIOSO";
+        if (language == "it") return "ASSASSINO SILENZIOSO";
+        if (language == "ru") return "ТИХИЙ УБИЙЦА";
+        return "SILENT ASSASSIN";
+    }
+
+    const char* ReasonText(int reason)
+    {
+        static const char* const en[] = {"INNOCENTS KILLED", "POLICE KILLED", "GUARDS KILLED", "INNOCENTS HURT",
+                                         "POLICE HURT", "GUARDS HURT", "WITNESSES", "BODIES FOUND", "ON CAMERA",
+                                         "COVER BLOWN", "BLOOD FOUND", "SPOTTED"};
+        static const char* const fr[] = {"INNOCENTS TUÉS", "POLICIERS TUÉS", "GARDES TUÉS", "INNOCENTS BLESSÉS",
+                                         "POLICIERS BLESSÉS", "GARDES BLESSÉS", "TÉMOINS", "CORPS DÉCOUVERTS", "FILMÉ",
+                                         "COUVERTURE GRILLÉE", "SANG DÉCOUVERT", "REPÉRÉ"};
+        static const char* const es[] = {"INOCENTES MUERTOS", "POLICÍAS MUERTOS", "GUARDIAS MUERTOS", "INOCENTES HERIDOS",
+                                         "POLICÍAS HERIDOS", "GUARDIAS HERIDOS", "TESTIGOS", "CUERPOS HALLADOS", "GRABADO",
+                                         "TAPADERA DESCUBIERTA", "SANGRE HALLADA", "AVISTADO"};
+        static const char* const it[] = {"INNOCENTI UCCISI", "POLIZIOTTI UCCISI", "GUARDIE UCCISE", "INNOCENTI FERITI",
+                                         "POLIZIOTTI FERITI", "GUARDIE FERITE", "TESTIMONI", "CORPI SCOPERTI", "RIPRESO",
+                                         "COPERTURA SALTATA", "SANGUE SCOPERTO", "AVVISTATO"};
+        static const char* const ru[] = {"НЕВИННЫЕ УБИТЫ", "ПОЛИЦЕЙСКИЕ УБИТЫ", "ОХРАННИКИ УБИТЫ", "НЕВИННЫЕ РАНЕНЫ",
+                                         "ПОЛИЦЕЙСКИЕ РАНЕНЫ", "ОХРАННИКИ РАНЕНЫ", "СВИДЕТЕЛИ", "ТЕЛА НАЙДЕНЫ", "НА КАМЕРЕ",
+                                         "ПРИКРЫТИЕ РАСКРЫТО", "КРОВЬ НАЙДЕНА", "ЗАМЕЧЕН"};
+        static_assert(std::size(en) == size_t(Rating::Reason::Count));
+        if (reason < 0 || reason >= int(Rating::Reason::Count))
+            return "";
+        const std::string language = Language();
+        const char* const* names = language == "fr" ? fr : language == "es" ? es : language == "it" ? it
+                                 : language == "ru" ? ru : en;
+        return names[reason];
+    }
+
+    // What costs the rating: the reason that rose last first, then the others in their order,
+    // three at most ("WITNESSES 2 / BODIES FOUND 1 / ..."). The camera has no count.
+    std::string RatingText(const Rating::State& r)
+    {
+        std::vector<int> order;
+        if (r.last >= 0 && r.counts[r.last] > 0)
+            order.push_back(r.last);
+        for (int i = 0; i < int(Rating::Reason::Count); ++i)
+            if (r.counts[i] > 0 && i != r.last)
+                order.push_back(i);
+        std::string text;
+        for (size_t i = 0; i < order.size() && i < 3; ++i)
+        {
+            if (!text.empty())
+                text += " / ";
+            text += ReasonText(order[i]);
+            if (order[i] != int(Rating::Reason::Camera))
+                text += " " + std::to_string(r.counts[order[i]]);
+        }
+        if (order.size() > 3)
+            text += " / +" + std::to_string(order.size() - 3);
+        return text;
+    }
+
     bool HudHidden()
     {
         const Settings& s = Config::Get();
@@ -1746,7 +1812,7 @@ namespace
         return detected ? "SPOTTED" : "SUSPICIOUS";
     }
 
-    enum class Sign { NoEntry, Eye, EyeOpen };
+    enum class Sign { NoEntry, Eye, EyeOpen, Badge, BadgeLost };
 
     // One line of the status HUD: what it says, its colour, its sign, its fade.
     struct StatusLine
@@ -1766,6 +1832,25 @@ namespace
             list->AddCircle(centre, icon * 0.5f - u, colour, 32, 2.2f * u);
             list->AddRectFilled(ImVec2(centre.x - icon * 0.27f, centre.y - 1.4f * u),
                                 ImVec2(centre.x + icon * 0.27f, centre.y + 1.4f * u), colour, u);
+            return;
+        }
+        if (sign == Sign::Badge || sign == Sign::BadgeLost)
+        {
+            // A diamond, the rating's mark: a smaller one inside while it holds, struck through
+            // once it is lost.
+            const float r = icon * 0.5f - u;
+            const ImVec2 diamond[4] = {ImVec2(centre.x, centre.y - r), ImVec2(centre.x + r, centre.y),
+                                       ImVec2(centre.x, centre.y + r), ImVec2(centre.x - r, centre.y)};
+            list->AddPolyline(diamond, 4, colour, ImDrawFlags_Closed, 2.f * u);
+            if (sign == Sign::Badge)
+            {
+                const float k = r * 0.45f;
+                list->AddQuadFilled(ImVec2(centre.x, centre.y - k), ImVec2(centre.x + k, centre.y),
+                                    ImVec2(centre.x, centre.y + k), ImVec2(centre.x - k, centre.y), colour);
+            }
+            else
+                list->AddLine(ImVec2(centre.x - r * 0.62f, centre.y + r * 0.62f),
+                              ImVec2(centre.x + r * 0.62f, centre.y - r * 0.62f), colour, 2.2f * u);
             return;
         }
         // An eye: two arcs meeting at the corners, the pupil in the middle. Open (filled) when
@@ -1835,7 +1920,8 @@ namespace
     // one goes.
     void StatusHud(float dt)
     {
-        static StatusLine trespass, suspicion;
+        static StatusLine rating, trespass, suspicion;
+        static std::string ratingText;
         const Settings& s = Config::Get();
         const Awareness::Hitman h = Awareness::State();
         // Hidden with the game's own HUD (pause menu, map, cutscenes) too.
@@ -1859,12 +1945,28 @@ namespace
             suspicion.sign = detected ? Sign::EyeOpen : Sign::Eye;
             suspicion.beat = detected;
         }
-        for (auto [line, on] : {std::pair{&trespass, trespassing}, std::pair{&suspicion, suspected}})
+        // Nearest the health bar: Silent Assassin while it holds (pale gold), what lost it
+        // after (red for five seconds after each new cost, then grey). Shown again in gold if
+        // the costs go back to nothing (the witnesses dealt with, the tape taken).
+        const Rating::State r = Rating::Get();
+        const bool rated = s.ratingHud && !hidden && r.known;
+        if (rated)
+        {
+            const bool news = !r.silent && r.last >= 0 && GetTickCount() - r.lastAt < 5000;
+            ratingText = r.silent ? SilentText() : RatingText(r);
+            rating.text = ratingText.c_str();
+            rating.tint = r.silent ? ImVec4(0.88f, 0.74f, 0.40f, 1.f)
+                        : news     ? ImVec4(0.92f, 0.16f, 0.14f, 1.f)
+                                   : ImVec4(0.60f, 0.60f, 0.64f, 1.f);
+            rating.sign = r.silent ? Sign::Badge : Sign::BadgeLost;
+            rating.beat = news;
+        }
+        for (auto [line, on] : {std::pair{&rating, rated}, std::pair{&trespass, trespassing}, std::pair{&suspicion, suspected}})
         {
             line->shown = std::clamp(line->shown + (on ? dt : -dt) / 0.3f, 0.f, 1.f);
             line->clock = line->shown > 0.f ? line->clock + dt : 0.f;
         }
-        if (trespass.shown <= 0.f && suspicion.shown <= 0.f)
+        if (rating.shown <= 0.f && trespass.shown <= 0.f && suspicion.shown <= 0.f)
             return;
 
         // The game's HUD is laid out for 1080 lines and enlarged by UiScale; its health box
@@ -1872,7 +1974,7 @@ namespace
         const float u = UiScale::Current();
         ImDrawList* list = ImGui::GetBackgroundDrawList();
         float bottom = ImGui::GetIO().DisplaySize.y - 112.f * u;
-        for (const StatusLine* line : {&trespass, &suspicion})
+        for (const StatusLine* line : {&rating, &trespass, &suspicion})
         {
             if (line->shown <= 0.f)
                 continue;
@@ -1985,7 +2087,7 @@ void Overlay::Draw(IDirect3DDevice9* device)
     CaptureKey();
     if (!g_open && g_openAnim <= 0.f && !settings.showFps && g_noticeTime <= 0.f && g_loadingShown <= 0.f &&
         !Profiles::Hiding() &&
-        !(Player::InMission() && (settings.actorLabels || settings.trespassHud || settings.suspicionHud || settings.instinctEnforcers)))
+        !(Player::InMission() && (settings.actorLabels || settings.trespassHud || settings.suspicionHud || settings.ratingHud || settings.instinctEnforcers)))
         return;
 
     ImGui_ImplDX9_NewFrame();

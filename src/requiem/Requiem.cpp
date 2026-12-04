@@ -17,6 +17,7 @@
 #include "Player.h"
 #include "Actors.h"
 #include "Awareness.h"
+#include "Rating.h"
 #include "Developer.h"
 #include "FreeCam.h"
 #include "Log.h"
@@ -116,6 +117,7 @@ extern "C" __declspec(dllexport) void __cdecl RequiemStart()
     Muffle::Install();
     Actors::Install();
     Awareness::Install();
+    Rating::Install();
     Developer::Install();
     FreeCam::Install();
     Videos::Install();

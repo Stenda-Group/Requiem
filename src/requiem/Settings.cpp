@@ -84,6 +84,7 @@ void Config::Load(const std::wstring& folder)
     s.freeSaves = ReadInt(L"Game", L"free_saves", s.freeSaves) != 0;
     s.trespassHud = ReadInt(L"Game", L"trespass_hud", s.trespassHud) != 0;
     s.suspicionHud = ReadInt(L"Game", L"suspicion_hud", s.suspicionHud) != 0;
+    s.ratingHud = ReadInt(L"Game", L"rating_hud", s.ratingHud) != 0;
     s.horPlus = ReadInt(L"Display", L"hor_plus", s.horPlus) != 0;
     s.uiScale = ReadFloat(L"Display", L"ui_scale", s.uiScale);
     s.nativeResolutionSet = ReadInt(L"Display", L"native_resolution_set", s.nativeResolutionSet) != 0;
@@ -113,6 +114,7 @@ void Config::Load(const std::wstring& folder)
     s.gamepadTestScript = ReadText(L"Gamepad", L"test_script", s.gamepadTestScript);
     s.displayTestSwitch = ReadText(L"Display", L"test_switch", s.displayTestSwitch);
     s.playerTestNoclip = ReadText(L"Player", L"test_noclip", s.playerTestNoclip);
+    s.ratingTest = ReadText(L"Game", L"test_rating", s.ratingTest);
     s.actorLabels = ReadInt(L"Actors", L"labels", s.actorLabels) != 0;
     s.actorLabelRange = ReadFloat(L"Actors", L"label_range", s.actorLabelRange);
     s.instinct = ReadInt(L"Instinct", L"enabled", s.instinct) != 0;
@@ -158,6 +160,7 @@ void Config::Save()
     WriteValue(L"Game", L"free_saves", s.freeSaves ? L"1" : L"0");
     WriteValue(L"Game", L"trespass_hud", s.trespassHud ? L"1" : L"0");
     WriteValue(L"Game", L"suspicion_hud", s.suspicionHud ? L"1" : L"0");
+    WriteValue(L"Game", L"rating_hud", s.ratingHud ? L"1" : L"0");
     WriteValue(L"Display", L"hor_plus", s.horPlus ? L"1" : L"0");
     wchar_t uiScale[16];
     swprintf_s(uiScale, L"%.2f", s.uiScale);
