@@ -80,6 +80,7 @@ void Config::Load(const std::wstring& folder)
     s.runInBackground = ReadInt(L"Game", L"run_in_background", s.runInBackground) != 0;
     s.borderless = ReadInt(L"Display", L"borderless", s.borderless) != 0;
     s.unlockMissions = ReadInt(L"Game", L"unlock_missions", s.unlockMissions) != 0;
+    s.autoProfile = ReadInt(L"Game", L"auto_profile", s.autoProfile) != 0;
     s.freeSaves = ReadInt(L"Game", L"free_saves", s.freeSaves) != 0;
     s.trespassHud = ReadInt(L"Game", L"trespass_hud", s.trespassHud) != 0;
     s.suspicionHud = ReadInt(L"Game", L"suspicion_hud", s.suspicionHud) != 0;
@@ -129,6 +130,10 @@ void Config::Load(const std::wstring& folder)
     s.showFps = ReadInt(L"Overlay", L"show_fps", s.showFps) != 0;
     s.overlayScale = ReadFloat(L"Overlay", L"scale", s.overlayScale);
     s.overlayOpen = ReadInt(L"Overlay", L"open", s.overlayOpen) != 0;
+    // One start only: an automated test interrupted before it put the file back must not
+    // leave the menu open at every start.
+    if (s.overlayOpen)
+        WriteValue(L"Overlay", L"open", L"0");
     s.screenshotKey = ReadInt(L"Screenshot", L"key", s.screenshotKey);
     s.autoScreenshotFrame = ReadInt(L"Screenshot", L"auto_frame", s.autoScreenshotFrame);
 
@@ -148,6 +153,7 @@ void Config::Save()
     WriteValue(L"Game", L"run_in_background", s.runInBackground ? L"1" : L"0");
     WriteValue(L"Display", L"borderless", s.borderless ? L"1" : L"0");
     WriteValue(L"Game", L"unlock_missions", s.unlockMissions ? L"1" : L"0");
+    WriteValue(L"Game", L"auto_profile", s.autoProfile ? L"1" : L"0");
     WriteValue(L"Game", L"free_saves", s.freeSaves ? L"1" : L"0");
     WriteValue(L"Game", L"trespass_hud", s.trespassHud ? L"1" : L"0");
     WriteValue(L"Game", L"suspicion_hud", s.suspicionHud ? L"1" : L"0");

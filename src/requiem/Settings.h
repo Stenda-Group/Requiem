@@ -8,6 +8,7 @@ struct Settings
     bool runInBackground = false;  // the game keeps running when its window loses focus
     bool borderless = true;        // in a window: no title bar nor frame, centred on its screen
     bool unlockMissions = false;   // every mission in the mission list, whatever the profile has completed
+    bool autoProfile = true;       // no profile screen: the last profile played (or a new one) is loaded
     bool freeSaves = true;         // saving in a mission as often as wanted, whatever the difficulty
     bool trespassHud = true;       // "Trespassing" on the screen while 47's clothes do not allow where he is
     bool suspicionHud = true;      // "Suspicious" / "Spotted" on the screen, from the game's suspicion meter
@@ -89,7 +90,7 @@ struct Settings
     int overlayKey = 0x78;         // F9 (Windows virtual-key code)
     bool showFps = false;          // frame counter in the top-left corner while the overlay is closed
     float overlayScale = 0.f;      // 0 = from the screen height (1.0 at 1080p)
-    bool overlayOpen = false;      // open from the first frame (automated tests); never saved
+    bool overlayOpen = false;      // open from the first frame (automated tests): for one start, then 0
 
     // [Screenshot]
     int screenshotKey = 0x7B;      // F12

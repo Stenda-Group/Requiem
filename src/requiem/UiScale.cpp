@@ -1,6 +1,7 @@
 #include "UiScale.h"
 #include "Log.h"
 #include "Pattern.h"
+#include "Profiles.h"
 #include "Render.h"
 #include "Settings.h"
 
@@ -294,6 +295,9 @@ namespace
     void __fastcall h_Draw(void* self, void* edx, void* drawBuffer, void* camera, const float* matrix,
                            const float* position, uint32_t priority)
     {
+        // The profile's loading windows at start-up are not shown (Profiles.h).
+        if (Profiles::Hiding())
+            return;
         // Recompute the position every frame (the engine only does it when the element
         // moves): the scale and the anchors follow at once.
         static_cast<uint8_t*>(self)[OBJ_FLAGS] |= 1;

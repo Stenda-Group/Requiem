@@ -10,6 +10,7 @@
 #include "Input.h"
 #include "Textures.h"
 #include "Missions.h"
+#include "Profiles.h"
 #include "Movement.h"
 #include "Instinct.h"
 #include "Muffle.h"
@@ -109,6 +110,7 @@ extern "C" __declspec(dllexport) void __cdecl RequiemStart()
     Player::Install();
     Gamepad::Install();
     Missions::Install();
+    Profiles::Install();
     Movement::Install();
     Instinct::Install();
     Muffle::Install();

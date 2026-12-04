@@ -18,6 +18,7 @@
 #include "FreeCam.h"
 #include "Instinct.h"
 #include "Mods.h"
+#include "Profiles.h"
 #include "BrandLogo.h"
 
 #include <imgui.h>
@@ -1067,6 +1068,10 @@ namespace
         ImGui::Checkbox("Check for updates at start-up", &settings.checkUpdates);
         Note("Reads Requiem's latest release on GitHub, a few seconds after the game starts; nothing is "
              "sent. A new version is shown in Overview and installed from About.");
+        ImGui::Checkbox("Start on the main menu", &settings.autoProfile);
+        Note("No profile screen: the profile played last is loaded, or one is created under your Windows "
+             "name when there is none. \"Exit profile\" in the main menu still opens the game's profile "
+             "screen. Takes effect the next time the game starts.");
         ImGui::Checkbox("Unlock every mission", &settings.unlockMissions);
         Note("The mission list shows all thirteen missions, whatever the profile has completed. "
              "Nothing is written to the profile. Takes effect the next time the list opens.");
@@ -1907,6 +1912,43 @@ namespace
     }
 }
 
+namespace
+{
+    // While the profile loads at start-up, the game's windows are not drawn (Profiles.h): only
+    // the menu's 3D scene is there. Requiem's emblem with a turning red arc says it is loading.
+    float g_loadingShown = 0.f;
+    float g_loadingClock = 0.f;
+
+    void LoadingSpinner(float dt)
+    {
+        g_loadingShown = std::clamp(g_loadingShown + (Profiles::Hiding() ? dt : -dt) / 0.25f, 0.f, 1.f);
+        g_loadingClock = g_loadingShown > 0.f ? g_loadingClock + dt : 0.f;
+        if (g_loadingShown <= 0.f)
+            return;
+        const float a = EaseOut(g_loadingShown);
+        const ImVec2 display = ImGui::GetIO().DisplaySize;
+        const float r = std::max(Em() * 1.9f, display.y * 0.04f);
+        const ImVec2 centre(display.x * 0.5f, display.y * 0.5f);
+        const float thickness = std::max(2.f, r * 0.1f);
+        ImDrawList* list = ImGui::GetForegroundDrawList();
+        list->AddCircleFilled(centre, r * 1.45f, IM_COL32(0, 0, 0, int(120 * a)), 64);
+        list->AddCircle(centre, r, IM_COL32(255, 255, 255, int(28 * a)), 64, thickness);
+        // An arc that turns and breathes: its length goes from a quarter to two thirds of a turn.
+        const float t = g_loadingClock;
+        const float length = 1.6f + 1.2f * std::sin(t * 2.4f);
+        const float start = t * 4.8f;
+        list->PathArcTo(centre, r, start, start + length, 48);
+        list->PathStroke(Color(RED_SOFT, a), ImDrawFlags_None, thickness);
+        if (g_logo)
+        {
+            const float mark = r * 1.15f;
+            list->AddImage(reinterpret_cast<ImTextureID>(g_logo), ImVec2(centre.x - mark * 0.5f, centre.y - mark * 0.5f),
+                           ImVec2(centre.x + mark * 0.5f, centre.y + mark * 0.5f), ImVec2(0.f, 0.f), ImVec2(1.f, 1.f),
+                           IM_COL32(255, 255, 255, int(255 * a)));
+        }
+    }
+}
+
 void Overlay::Draw(IDirect3DDevice9* device)
 {
     if (!g_ready)
@@ -1940,7 +1982,8 @@ void Overlay::Draw(IDirect3DDevice9* device)
         SelectTab(g_tab + 1);
 
     CaptureKey();
-    if (!g_open && g_openAnim <= 0.f && !settings.showFps && g_noticeTime <= 0.f &&
+    if (!g_open && g_openAnim <= 0.f && !settings.showFps && g_noticeTime <= 0.f && g_loadingShown <= 0.f &&
+        !Profiles::Hiding() &&
         !(Player::InMission() && (settings.actorLabels || settings.trespassHud || settings.suspicionHud || settings.instinctEnforcers)))
         return;
 
@@ -1972,6 +2015,7 @@ void Overlay::Draw(IDirect3DDevice9* device)
     ActorLabels();
     Enforcers();
     StatusHud(dt);
+    LoadingSpinner(dt);
     if (g_openAnim > 0.f)
         MainWindow(dt);
     else

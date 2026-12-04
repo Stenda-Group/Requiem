@@ -654,6 +654,7 @@ const SCHEMA = [
   ['game', [
     ['Videos.skip', 'video', 'videos', ''],
     ['Game.run_in_background', 'toggle', 'background', '0'],
+    ['Game.auto_profile', 'toggle', 'profile', '1'],
     ['Game.unlock_missions', 'toggle', 'unlock', '0'],
     ['Game.free_saves', 'toggle', 'saves', '1'],
     ['Game.trespass_hud', 'toggle', 'trespass', '1'],

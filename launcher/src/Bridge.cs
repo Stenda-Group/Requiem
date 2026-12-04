@@ -31,7 +31,7 @@ namespace Requiem.Launcher
             "Graphics.detail_distance_percent",
             "Textures.replace", "Textures.dump", "Textures.video_budget_mb",
             "Videos.skip",
-            "Game.run_in_background", "Game.unlock_missions", "Game.free_saves", "Game.trespass_hud", "Game.suspicion_hud",
+            "Game.run_in_background", "Game.unlock_missions", "Game.auto_profile", "Game.free_saves", "Game.trespass_hud", "Game.suspicion_hud",
             "Gamepad.enabled", "Gamepad.look_speed_percent", "Gamepad.invert_y",
             "Sound.spatial", "Sound.hrtf",
             "Overlay.key", "Overlay.show_fps", "Overlay.scale",
