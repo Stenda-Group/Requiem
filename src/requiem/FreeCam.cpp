@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
 
 namespace
 {
@@ -51,6 +52,11 @@ namespace
     } g_flight;
 
     volatile LONG g_bring = 0;
+    std::mutex g_lookLock;
+    bool g_lookPending = false;
+    float g_lookTarget[3]{};
+    float g_lookSide[2]{};
+    bool g_lookHasSide = false;
 
     bool KeyDown(int vk)
     {
@@ -125,6 +131,34 @@ namespace
             return;
         if (!g_flight.flying || g_flight.camera != camera)
             Start(camera, geom);
+        {
+            std::lock_guard lock(g_lookLock);
+            if (g_lookPending)
+            {
+                g_lookPending = false;
+                // From where the camera is, a few metres from the target and a little above it,
+                // turned towards it.
+                // In front of an actor: the place he looks at is nearly always open, while the
+                // line from the old camera may cross a wall (the view then shows the void).
+                float d[3] = {g_lookTarget[0] - g_flight.pos[0], 0.f, g_lookTarget[2] - g_flight.pos[2]};
+                if (g_lookHasSide)
+                    d[0] = -g_lookSide[0], d[2] = -g_lookSide[1];
+                float flat = std::sqrt(d[0] * d[0] + d[2] * d[2]);
+                if (flat < 1.f)
+                    d[0] = 0.f, d[2] = 1.f, flat = 1.f;
+                const float back = g_lookHasSide ? 250.f : 350.f;
+                g_flight.pos[0] = g_lookTarget[0] - d[0] / flat * back;
+                g_flight.pos[1] = g_lookTarget[1] + 120.f;
+                g_flight.pos[2] = g_lookTarget[2] - d[2] / flat * back;
+                const float to[3] = {g_lookTarget[0] - g_flight.pos[0], g_lookTarget[1] - g_flight.pos[1],
+                                     g_lookTarget[2] - g_flight.pos[2]};
+                g_flight.yaw = std::atan2(to[0], to[2]);
+                g_flight.pitch = std::atan2(to[1], std::sqrt(to[0] * to[0] + to[2] * to[2]));
+                Log::Write("Free camera: looking at (%.0f, %.0f, %.0f) from (%.0f, %.0f, %.0f), yaw %.0f, pitch %.0f",
+                           g_lookTarget[0], g_lookTarget[1], g_lookTarget[2], g_flight.pos[0], g_flight.pos[1],
+                           g_flight.pos[2], g_flight.yaw / DEGREES, g_flight.pitch / DEGREES);
+            }
+        }
 
         LARGE_INTEGER now, frequency;
         QueryPerformanceCounter(&now);
@@ -298,4 +332,18 @@ bool FreeCam::View(float mat[9], float pos[3])
     {
         return false;
     }
+}
+
+void FreeCam::LookAt(const float target[3], const float* side)
+{
+    {
+        std::lock_guard lock(g_lookLock);
+        std::memcpy(g_lookTarget, target, sizeof(g_lookTarget));
+        g_lookHasSide = side != nullptr;
+        if (side)
+            g_lookSide[0] = side[0], g_lookSide[1] = side[1];
+        g_lookPending = true;
+    }
+    if (g_available && Player::InMission())
+        Config::Get().freeCam = true;
 }

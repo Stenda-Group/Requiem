@@ -36,12 +36,16 @@ and an in-game menu, without touching a single game file.**
 - 🖼️ **HD textures.** Requiem can dump every texture the game draws and load a replacement for each, by a hash of
   its content. `tools\textures_hd.py` makes the replacements: Real-ESRGAN × 4 on colour *and* alpha, with the
   original colours kept, the fine grain (grass, gravel, plaster) that the model smooths away put back, seamless
-  tiling, sharp cut-outs that do not thin out in the distance, full mip chains.
+  tiling, sharp cut-outs that do not thin out in the distance, full mip chains, and its own DXT encoder (about
+  2 dB better than Pillow's on colour, 8 dB on alpha, at the same size and the same cost in game).
 - 🔓 **Every mission from the list**, whatever the profile's progress — nothing is written to the profile.
 - 🕴️ **Player options** — god mode, invisibility, infinite ammo, no reloading, **no clip**, game speed and slow
-  motion, every weapon, teleport where the camera looks, complete the mission — each on a key you choose.
-- 👥 **Actors** — everyone in the mission, listed with kind, state, health and distance: kill, knock out, bring
-  to 47 or go to them; their names can be shown over their heads, in the world.
+  motion, every weapon, teleport where the camera looks, complete the mission — each on a key you choose; places
+  remembered in the mission, to send 47 back there in one click.
+- 👥 **Actors** — everyone in the mission, listed by a readable name ("Reception tourist female (1)" rather than
+  `Characters!Civilians!…`) with group, kind, state, health and distance: kill, knock out, heal, bring to 47, go
+  to them, watch them with the free camera, or knock out or kill everyone listed; the one selected is marked in
+  the world, and every name can be shown over their heads.
 - 🎥 **Free camera** — the view leaves 47 and flies anywhere, through walls: mouse to look, keys to move, wheel
   for the speed; P freezes the game (photo mode, with *Hide the HUD*); 47 waits, and the teleport key puts him
   under the camera.
@@ -65,8 +69,8 @@ and an in-game menu, without touching a single game file.**
 | Tab | What it shows |
 |---|---|
 | **Overview** | Game build (and whether Requiem knows it), graphics card, resolution and aspect ratio, display mode, field of view, texture filtering, HD textures, interface size, frame rate with a frame-time graph |
-| **Player** | God mode, invisible, infinite ammo, no reloading, no clip and its speed, game speed and the slow-motion key, give every weapon, teleport where the camera looks, complete the mission, the free camera with its speed and mouse sensitivity |
-| **Actors** | Everyone in the mission (search, filter by kind, hide the dead), sorted by distance; for the one selected: kill, knock out, bring to 47, go to them; names in the world and their range |
+| **Player** | God mode, invisible, infinite ammo, no reloading, no clip and its speed, 47's position and remembered places, game speed and the slow-motion key, give every weapon, teleport where the camera looks, complete the mission, the free camera with its speed and mouse sensitivity |
+| **Actors** | Everyone in the mission by a readable name (search by name or group, filter by kind, hide the dead), sorted by distance; for the one selected: kill, knock out, heal, bring to 47, go to them, watch with the free camera; knock out or kill the whole list; names in the world and their range |
 | **Display** | Resolution (the same list as the game's Options menu) with an *Apply* button, the Hor+ switch, anisotropic filtering, HD textures and their dump, and the size of the game's interface (applied at once) |
 | **Videos** | Skip every video, or a list of the ones to skip |
 | **Settings** | Every shortcut key (click, then press the new key), frame counter, menu scale, background running |
@@ -152,7 +156,9 @@ The resolution itself stays where the game keeps it: `Resolution` in `HitmanBloo
   `MoveToMatPos`.
 - **Actors.** The constructor and the destructor of `ZHM3Actor` are hooked to keep the set of live actors; the menu
   reads each one (name, kind, state, health, position) and acts through its own virtual functions
-  (`DieByForce`, `Knockout`, `MoveToMatPos`).
+  (`DieByForce`, `Knockout`, `MoveToMatPos`). The readable name is made from the level's path
+  (`Characters!Guards!Outside!1_Sentries!Guard_Guardhouse_04_Floorsitter` → "Guard guardhouse floorsitter (4)",
+  group "Guards / Outside / Sentries").
 - **Free camera.** `ZHM3Camera::FrameUpdate` is hooked. While it flies, the game's camera is deactivated (as the
   developers' own free camera, still in the build but bound to no key, does) and Requiem places the camera
   geometry itself with its virtual `SetRootTM`; DirectInput gives the game nothing and the mouse turns the view.

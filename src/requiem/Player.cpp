@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
 #include <string_view>
 
 namespace
@@ -34,6 +35,13 @@ namespace
 
     bool g_available = false;
     volatile LONG g_pending = 0; // bit per Action
+
+    // Remembered places, for the Hitman they were taken with.
+    std::mutex g_placesLock;
+    std::vector<Player::Place> g_places;
+    void* g_placesOwner = nullptr;
+    int g_placesCount = 0;
+    int g_goToPlace = -1;
     bool g_applyTime = true;
     // What Requiem last wrote, so that turning an option off gives the value back once
     // (the game's own uses of these switches, M03's container for instance, are left alone).
@@ -425,6 +433,22 @@ void Player::Frame()
 
     NoclipFrame();
 
+    {
+        std::lock_guard lock(g_placesLock);
+        if (g_placesOwner && g_placesOwner != HitmanObject())
+        {
+            g_places.clear();
+            g_placesOwner = nullptr;
+            g_placesCount = 0;
+        }
+        if (g_goToPlace >= 0)
+        {
+            if (g_goToPlace < int(g_places.size()) && MoveHitman(g_places[g_goToPlace].feet))
+                Log::Write("47 moved to %s", g_places[g_goToPlace].name);
+            g_goToPlace = -1;
+        }
+    }
+
     const LONG pending = InterlockedExchange(&g_pending, 0);
     if (!pending)
         return;
@@ -448,4 +472,47 @@ void Player::Frame()
         Log::Write("Player: complete the mission");
         g.completeLevel();
     }
+}
+
+std::vector<Player::Place> Player::Places()
+{
+    std::lock_guard lock(g_placesLock);
+    if (g_placesOwner && g_placesOwner != HitmanObject())
+        return {};
+    return g_places;
+}
+
+bool Player::RememberPlace()
+{
+    float mat[9], centre[3], half = 0.f;
+    if (!HitmanPlacement(mat, centre, &half))
+        return false;
+    std::lock_guard lock(g_placesLock);
+    if (g_placesOwner != HitmanObject())
+    {
+        g_places.clear();
+        g_placesCount = 0;
+        g_placesOwner = HitmanObject();
+    }
+    Place place{};
+    sprintf_s(place.name, "Place %d", ++g_placesCount);
+    place.feet[0] = centre[0];
+    place.feet[1] = centre[1] - half;
+    place.feet[2] = centre[2];
+    g_places.push_back(place);
+    Log::Write("%s remembered (%.0f, %.0f, %.0f)", place.name, place.feet[0], place.feet[1], place.feet[2]);
+    return true;
+}
+
+void Player::GoToPlace(int index)
+{
+    std::lock_guard lock(g_placesLock);
+    g_goToPlace = index;
+}
+
+void Player::ForgetPlace(int index)
+{
+    std::lock_guard lock(g_placesLock);
+    if (index >= 0 && index < int(g_places.size()))
+        g_places.erase(g_places.begin() + index);
 }

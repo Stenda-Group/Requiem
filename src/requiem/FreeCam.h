@@ -30,6 +30,10 @@ namespace FreeCam
     // Puts 47 under the camera (next frame).
     void BringHitman();
 
+    // Turns the free camera on, a few metres from "target" and looking at it: on the side
+    // "side" points to (x, z on the ground), or on the way from the current camera.
+    void LookAt(const float target[3], const float* side = nullptr);
+
     // Where the game's camera is (free or not): rows forward, up, right; game thread only.
     bool View(float mat[9], float pos[3]);
 }

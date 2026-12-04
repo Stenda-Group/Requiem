@@ -49,10 +49,16 @@ namespace Actors
         char name[96] = {};    // "Characters!Guards!Outside!1_Sentries!Guard_ReceptionEntry"
         int shortStart = 0;    // where the last part begins: "Guard_ReceptionEntry"
         const char* ShortName() const { return name + shortStart; }
+        // The same, readable: "Guard guardhouse floorsitter (4)" for
+        // "Guard_Guardhouse_04_Floorsitter", and its group "Guards / Outside / Sentries" for
+        // "Characters!Guards!Outside!1_Sentries".
+        char label[96] = {};
+        char group[96] = {};
         int kind = 0;
         int state = 1;
         float health = 1.f;   // 0..1
         float pos[3] = {};
+        float facing[2] = {0.f, 1.f}; // where he looks, on the ground (x, z)
         float distance = 0.f; // from 47, in metres (0 when no mission is loaded)
     };
 
@@ -64,6 +70,6 @@ namespace Actors
     const char* KindName(int kind);
     const char* StateName(int state);
 
-    enum class Action { Kill, KnockOut, BringToPlayer, GoTo };
+    enum class Action { Kill, KnockOut, BringToPlayer, GoTo, Heal };
     void Request(void* actor, Action action);
 }

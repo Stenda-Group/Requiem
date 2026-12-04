@@ -632,6 +632,33 @@ namespace
         Note("Fly through walls: W/Z forward, S back, A/Q and D sideways, Space up, Ctrl down, Shift faster. "
              "Off again at every start.");
 
+        SectionTitle("Places");
+        {
+            float mat[9], centre[3], half = 0.f;
+            if (Player::HitmanPlacement(mat, centre, &half))
+                Row("47 stands at", "%.1f, %.1f, %.1f m", centre[0] / 100.f, (centre[1] - half) / 100.f, centre[2] / 100.f);
+            ImGui::BeginDisabled(!Player::InMission());
+            if (SecondaryButton("  Remember this place  "))
+                Player::RememberPlace();
+            ImGui::EndDisabled();
+            const std::vector<Player::Place> places = Player::Places();
+            for (int i = 0; i < int(places.size()); ++i)
+            {
+                ImGui::PushID(i);
+                RowLabel(places[i].name);
+                ImGui::TextDisabled("%.1f, %.1f, %.1f m", places[i].feet[0] / 100.f, places[i].feet[1] / 100.f,
+                                    places[i].feet[2] / 100.f);
+                ImGui::SameLine();
+                if (ImGui::SmallButton(" Go "))
+                    Player::GoToPlace(i);
+                ImGui::SameLine();
+                if (ImGui::SmallButton(" Forget "))
+                    Player::ForgetPlace(i);
+                ImGui::PopID();
+            }
+            Note("47 goes back there in one click. Kept until the mission ends.");
+        }
+
         SectionTitle("Free camera");
         ImGui::BeginDisabled(!FreeCam::Available() || (!settings.freeCam && !Player::InMission()));
         ImGui::Checkbox("Free camera", &settings.freeCam);
@@ -705,12 +732,12 @@ namespace
             return false;
         if (!g_actorFilter[0])
             return true;
-        std::string name = a.name, filter = g_actorFilter;
-        for (char& c : name)
+        std::string text = std::string(a.label) + '\n' + a.group + '\n' + a.name, filter = g_actorFilter;
+        for (char& c : text)
             c = char(tolower(static_cast<unsigned char>(c)));
         for (char& c : filter)
             c = char(tolower(static_cast<unsigned char>(c)));
-        return name.find(filter) != std::string::npos;
+        return text.find(filter) != std::string::npos;
     }
 
     void TabActors()
@@ -786,9 +813,11 @@ namespace
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
                 ImGui::PushID(a.actor);
-                if (ImGui::Selectable(a.ShortName()[0] ? a.ShortName() : "(no name)", a.actor == g_selectedActor,
+                if (ImGui::Selectable(a.label[0] ? a.label : "(no name)", a.actor == g_selectedActor,
                                       ImGuiSelectableFlags_SpanAllColumns))
                     g_selectedActor = a.actor;
+                if (a.group[0] && ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", a.group);
                 ImGui::PopID();
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(Actors::KindName(a.kind));
@@ -805,13 +834,35 @@ namespace
             ImGui::EndTable();
         }
 
-        SectionTitle(selected ? (selected->ShortName()[0] ? selected->ShortName() : "(no name)") : "Selected actor");
+        // The whole list at once, as filtered above.
+        {
+            std::vector<void*> listed;
+            for (const Actors::Info& a : all)
+                if (Matches(a) && a.state != int(Actors::State::Dead) && a.state != int(Actors::State::Unconscious))
+                    listed.push_back(a.actor);
+            ImGui::BeginDisabled(!Player::InMission() || listed.empty());
+            char text[64];
+            sprintf_s(text, "  Knock out the %d listed  ", int(listed.size()));
+            if (SecondaryButton(text))
+                for (void* actor : listed)
+                    Actors::Request(actor, Actors::Action::KnockOut);
+            ImGui::SameLine();
+            sprintf_s(text, "  Kill the %d listed  ", int(listed.size()));
+            if (SecondaryButton(text))
+                for (void* actor : listed)
+                    Actors::Request(actor, Actors::Action::Kill);
+            ImGui::EndDisabled();
+        }
+
+        SectionTitle(selected ? (selected->label[0] ? selected->label : "(no name)") : "Selected actor");
         if (!selected)
         {
             Note("Click an actor in the list.");
             return;
         }
         Row("Kind", "%s", Actors::KindName(selected->kind));
+        if (selected->group[0])
+            Row("Group", "%s", selected->group);
         Row("In the level", "%s", selected->name);
         Row("State", "%s, health %.0f %%", Actors::StateName(selected->state), selected->health * 100.f);
         Row("Position", "%.1f, %.1f, %.1f m (%.1f m away)", selected->pos[0] / 100.f, selected->pos[1] / 100.f,
@@ -835,7 +886,20 @@ namespace
         if (SecondaryButton("  Go to this actor  "))
             Actors::Request(selected->actor, Actors::Action::GoTo);
         ImGui::EndDisabled();
-        Note("Done at the start of the next frame, by the actor's own functions.");
+        ImGui::BeginDisabled(!mission || selected->state == int(Actors::State::Dead) || selected->health >= 0.999f);
+        if (SecondaryButton("  Heal  "))
+            Actors::Request(selected->actor, Actors::Action::Heal);
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!mission || !FreeCam::Available());
+        if (SecondaryButton("  Watch with the free camera  "))
+        {
+            const float target[3] = {selected->pos[0], selected->pos[1] + 150.f, selected->pos[2]};
+            FreeCam::LookAt(target, selected->facing);
+        }
+        ImGui::EndDisabled();
+        Note("Done at the start of the next frame, by the actor's own functions. The selected actor is marked "
+             "in the world while this tab is open.");
     }
 
     void KeyBindings()
@@ -1243,7 +1307,8 @@ namespace
     void ActorLabels()
     {
         const Settings& s = Config::Get();
-        if (!s.actorLabels || !Player::InMission())
+        const bool marking = g_open && g_tab == TAB_ACTORS && g_selectedActor;
+        if ((!s.actorLabels && !marking) || !Player::InMission())
             return;
         float cm[9], cp[3], sx = 0.f, sy = 0.f;
         if (!FreeCam::View(cm, cp) || !Display::Projection(sx, sy))
@@ -1256,7 +1321,8 @@ namespace
         std::sort(all.begin(), all.end(), [](const Actors::Info& a, const Actors::Info& b) { return a.distance > b.distance; });
         for (const Actors::Info& a : all)
         {
-            if (a.distance > s.actorLabelRange)
+            const bool chosen = marking && a.actor == g_selectedActor;
+            if (!chosen && (!s.actorLabels || a.distance > s.actorLabelRange))
                 continue;
             const float d[3] = {a.pos[0] - cp[0], a.pos[1] + 195.f - cp[1], a.pos[2] - cp[2]};
             const float z = d[0] * cm[0] + d[1] * cm[1] + d[2] * cm[2];
@@ -1267,12 +1333,15 @@ namespace
             if (std::fabs(x) > 1.1f || std::fabs(y) > 1.1f)
                 continue;
             char text[160];
-            sprintf_s(text, "%s  %s  %.0f m", a.ShortName(), Actors::KindName(a.kind), a.distance);
+            sprintf_s(text, "%s  %s  %.0f m", a.label[0] ? a.label : a.ShortName(), Actors::KindName(a.kind), a.distance);
             const ImVec2 size = ImGui::CalcTextSize(text);
             const ImVec2 at(std::floor(screen.x * 0.5f * (1.f + x) - size.x * 0.5f),
                             std::floor(screen.y * 0.5f * (1.f - y) - size.y));
             list->AddRectFilled(ImVec2(at.x - pad * 2.f, at.y - pad), ImVec2(at.x + size.x + pad * 2.f, at.y + size.y + pad),
-                                IM_COL32(10, 10, 12, 170), pad * 2.f);
+                                chosen ? ImGui::ColorConvertFloat4ToU32(RED_DARK) : IM_COL32(10, 10, 12, 170), pad * 2.f);
+            if (chosen)
+                list->AddRect(ImVec2(at.x - pad * 2.f, at.y - pad), ImVec2(at.x + size.x + pad * 2.f, at.y + size.y + pad),
+                              ImGui::ColorConvertFloat4ToU32(RED_SOFT), pad * 2.f, 0, 1.5f);
             const ImVec4 colour = a.state == int(Actors::State::Awake) ? ImVec4(0.92f, 0.92f, 0.94f, 1.f)
                                                                          : StateColor(a.state);
             list->AddText(at, ImGui::ColorConvertFloat4ToU32(colour), text);

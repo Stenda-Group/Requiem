@@ -15,6 +15,8 @@
 //    start of the next frame.
 #pragma once
 
+#include <vector>
+
 namespace Player
 {
     bool Install();
@@ -39,4 +41,15 @@ namespace Player
 
     // Applies the time scale of the settings (1 = normal) on the next frame.
     void ApplyTimeScale();
+
+    // Places remembered in the current mission (forgotten when it ends): where 47's feet were.
+    struct Place
+    {
+        char name[32];
+        float feet[3];
+    };
+    std::vector<Place> Places();
+    bool RememberPlace();        // 47's feet now, named "Place n"
+    void GoToPlace(int index);   // next frame
+    void ForgetPlace(int index);
 }

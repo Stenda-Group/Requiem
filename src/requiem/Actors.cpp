@@ -114,6 +114,13 @@ namespace
                 return false;
             float mat[9];
             Virtual<FnGetRootTM>(actor, VT_GET_ROOT_TM)(actor, mat, info.pos);
+            // Characters look along -row 0.
+            const float flat = std::sqrt(mat[0] * mat[0] + mat[2] * mat[2]);
+            if (flat > 0.01f)
+            {
+                info.facing[0] = -mat[0] / flat;
+                info.facing[1] = -mat[2] / flat;
+            }
             const char* name = *reinterpret_cast<const char* const*>(group + GEOM_NAME);
             if (name)
             {
@@ -130,6 +137,111 @@ namespace
         __except (EXCEPTION_EXECUTE_HANDLER)
         {
             return false;
+        }
+    }
+
+    // One name of the level, readable: words split on "_" and on capitals ("MovieStarAgent"),
+    // capital only on the first word (acronyms such as "TV" kept), numbers ("04") moved to the
+    // end in brackets. "1_Sentries" (an ordering prefix) gives "Sentries".
+    void Humanise(const char* in, size_t length, char* out, size_t size)
+    {
+        char words[16][32] = {};
+        int count = 0;
+        char number[8] = {};
+        size_t i = 0;
+        while (i < length && count < 16)
+        {
+            while (i < length && (in[i] == '_' || in[i] == ' ' || in[i] == '-'))
+                ++i;
+            if (i >= length)
+                break;
+            char word[32] = {};
+            size_t w = 0;
+            const bool digits = in[i] >= '0' && in[i] <= '9';
+            while (i < length && in[i] != '_' && in[i] != ' ' && in[i] != '-' && w + 1 < sizeof(word))
+            {
+                const char c = in[i];
+                const bool isDigit = c >= '0' && c <= '9';
+                if (w && isDigit != digits)
+                    break;
+                // A capital after a lower-case letter starts a word ("MovieStar"), and so does
+                // the last capital of a run followed by a lower-case one ("TVCrew").
+                if (w && !digits && c >= 'A' && c <= 'Z')
+                {
+                    const char prev = in[i - 1];
+                    const bool prevLower = prev >= 'a' && prev <= 'z';
+                    const bool nextLower = i + 1 < length && in[i + 1] >= 'a' && in[i + 1] <= 'z';
+                    if (prevLower || nextLower)
+                        break;
+                }
+                word[w++] = c;
+                ++i;
+            }
+            if (digits)
+            {
+                // Leading zeros off; only the first number is kept, the order prefix of a group
+                // ("1_") dropped altogether.
+                const char* d = word;
+                while (d[0] == '0' && d[1])
+                    ++d;
+                if (count && !number[0])
+                    strncpy_s(number, d, _TRUNCATE);
+                continue;
+            }
+            strncpy_s(words[count++], word, _TRUNCATE);
+        }
+        out[0] = 0;
+        for (int k = 0; k < count; ++k)
+        {
+            char* word = words[k];
+            bool acronym = word[1] != 0;
+            for (char* c = word; *c; ++c)
+                if (*c < 'A' || *c > 'Z')
+                    acronym = false;
+            if (!acronym)
+                for (char* c = word + (k == 0 ? 1 : 0); *c; ++c)
+                    if (*c >= 'A' && *c <= 'Z')
+                        *c = char(*c - 'A' + 'a');
+            if (k == 0 && word[0] >= 'a' && word[0] <= 'z')
+                word[0] = char(word[0] - 'a' + 'A');
+            if (k)
+                strncat_s(out, size, " ", _TRUNCATE);
+            strncat_s(out, size, word, _TRUNCATE);
+        }
+        if (number[0])
+        {
+            strncat_s(out, size, " (", _TRUNCATE);
+            strncat_s(out, size, number, _TRUNCATE);
+            strncat_s(out, size, ")", _TRUNCATE);
+        }
+    }
+
+    void MakeLabels(Actors::Info& info)
+    {
+        const char* name = info.name;
+        Humanise(name + info.shortStart, std::strlen(name + info.shortStart), info.label, sizeof(info.label));
+        if (!info.label[0])
+            strncpy_s(info.label, "(no name)", _TRUNCATE);
+        // The group: every part before the last one, "Characters" left out.
+        info.group[0] = 0;
+        const char* part = name;
+        while (part < name + info.shortStart)
+        {
+            const char* end = std::strchr(part, '!');
+            if (!end || end >= name + info.shortStart)
+                break;
+            if (!(end - part == 10 && std::strncmp(part, "Characters", 10) == 0))
+            {
+                char piece[48];
+                Humanise(part, size_t(end - part), piece, sizeof(piece));
+                if (piece[0])
+                {
+                    if (info.group[0])
+                        strncat_s(info.group, " / ", _TRUNCATE);
+                    strncat_s(info.group, piece, _TRUNCATE);
+                }
+            }
+            part = end + 1;
         }
     }
 
@@ -186,6 +298,15 @@ namespace
             Virtual<FnKnockout>(actor, VT_KNOCKOUT)(actor);
             Log::Write("Actor %s (%p) knocked out", info.name, actor);
             break;
+        case Actors::Action::Heal:
+        {
+            if (info.state == int(Actors::State::Dead))
+                return;
+            auto* a = static_cast<uint8_t*>(actor);
+            *reinterpret_cast<float*>(a + HITPOINTS) = *reinterpret_cast<const float*>(a + START_HITPOINTS);
+            Log::Write("Actor %s (%p) healed", info.name, actor);
+            break;
+        }
         case Actors::Action::BringToPlayer:
         case Actors::Action::GoTo:
         {
@@ -266,6 +387,7 @@ std::vector<Actors::Info> Actors::Snapshot()
         Info info;
         if (!Read(actor, info) || actor == hitman)
             continue;
+        MakeLabels(info);
         if (here)
         {
             const float dx = info.pos[0] - hPos[0], dy = info.pos[1] - hPos[1], dz = info.pos[2] - hPos[2];
