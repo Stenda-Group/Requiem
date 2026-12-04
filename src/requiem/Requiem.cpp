@@ -10,6 +10,7 @@
 #include "Input.h"
 #include "Textures.h"
 #include "Missions.h"
+#include "Movement.h"
 #include "Player.h"
 #include "Actors.h"
 #include "FreeCam.h"
@@ -104,6 +105,7 @@ extern "C" __declspec(dllexport) void __cdecl RequiemStart()
     Player::Install();
     Gamepad::Install();
     Missions::Install();
+    Movement::Install();
     Actors::Install();
     FreeCam::Install();
     Videos::Install();

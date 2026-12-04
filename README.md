@@ -27,6 +27,7 @@
 
 - 🖥️ **Any screen** — up to 4K and 32:9, wider field of view, a bigger HUD, borderless window.
 - 🎨 **Sharper pictures** — HD textures made on your own PC by an AI upscaler, antialiasing, better shadows and filtering.
+- 🏃 **High frame rates** — 47 no longer gets stuck in doorways above 60 fps, with no frame cap.
 - 🎮 **Xbox controller**, menus included.
 - 🚀 **A launcher** — install, update, settings and mods in one window, in five languages.
 - 🎛️ **An in-game menu** — player options, free camera, every mission unlocked.
