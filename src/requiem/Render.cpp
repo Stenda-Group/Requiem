@@ -4,6 +4,7 @@
 #include "Actors.h"
 #include "Mods.h"
 #include "FreeCam.h"
+#include "Fxaa.h"
 #include "Display.h"
 #include "Log.h"
 #include "Overlay.h"
@@ -13,6 +14,7 @@
 #include "UiScale.h"
 
 #include <MinHook.h>
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <windows.h>
@@ -46,6 +48,10 @@ namespace
     // Vtable indices (declaration order in d3d9.h).
     constexpr int VT_D3D9_CREATEDEVICE = 16;
     constexpr int VT_DEVICE_RESET = 16;
+    constexpr int VT_DEVICE_CREATETEXTURE = 23;
+    constexpr int VT_DEVICE_CREATEDEPTHSTENCIL = 29;
+    constexpr int VT_DEVICE_STRETCHRECT = 34;
+    constexpr int VT_DEVICE_SETSCISSORRECT = 75;
     constexpr int VT_DEVICE_SETTEXTURE = 65;
     constexpr int VT_DEVICE_SETSAMPLERSTATE = 69;
 
@@ -231,6 +237,7 @@ namespace
         Overlay::BeforeReset();
         if (parameters)
             LogParameters("Reset requested", *parameters);
+        Fxaa::BeforeReset();
         const HRESULT hr = o_Reset(device, parameters);
         if (SUCCEEDED(hr) && parameters)
         {
@@ -278,8 +285,95 @@ namespace
         return o_SetTexture(device, stage, Textures::Substitute(texture));
     }
 
+    // --- The engine's own targets: shadow maps and the copies of the scene -----------------
+    using FnCreateTexture = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, UINT, UINT, UINT, DWORD, D3DFORMAT, D3DPOOL,
+                                                         IDirect3DTexture9**, HANDLE*);
+    using FnCreateSurface = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, UINT, UINT, D3DFORMAT, D3DMULTISAMPLE_TYPE,
+                                                         DWORD, BOOL, IDirect3DSurface9**, HANDLE*);
+    using FnStretchRect = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, IDirect3DSurface9*, const RECT*,
+                                                       IDirect3DSurface9*, const RECT*, D3DTEXTUREFILTERTYPE);
+    using FnSetScissor = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, const RECT*);
+    FnCreateTexture o_CreateTexture = nullptr;
+    FnCreateSurface o_CreateDepthStencil = nullptr;
+    FnStretchRect o_StretchRect = nullptr;
+    FnSetScissor o_SetScissor = nullptr;
+
+    // Shadow maps (g_texShadowMapColor[4] and g_pShadowMapDepthBuffers in ReHitman): the
+    // engine draws the characters' shadows, seen from the light, into four 256x256 R16F
+    // targets with a 256x256 D16 depth buffer. Created larger, they hold the same view with
+    // more texels: the shaders read them in 0..1 coordinates and do not care about the size.
+    constexpr UINT SHADOW_MAP = 256;
+    UINT g_shadowSize = SHADOW_MAP; // the size given to the shadow maps created last
+    UINT ShadowSize()
+    {
+        const int asked = Config::Get().shadowResolution;
+        return asked == 512 || asked == 1024 || asked == 2048 ? UINT(asked) : SHADOW_MAP;
+    }
+
+    HRESULT STDMETHODCALLTYPE h_CreateTexture(IDirect3DDevice9* device, UINT w, UINT h, UINT levels, DWORD usage,
+                                              D3DFORMAT format, D3DPOOL pool, IDirect3DTexture9** out, HANDLE* shared)
+    {
+        if ((usage & D3DUSAGE_RENDERTARGET) && w == SHADOW_MAP && h == SHADOW_MAP && format == D3DFMT_R16F)
+        {
+            if (g_shadowSize != ShadowSize())
+                Log::Write("Shadow maps: %ux%u instead of %ux%u", ShadowSize(), ShadowSize(), SHADOW_MAP, SHADOW_MAP);
+            g_shadowSize = ShadowSize();
+            w = h = g_shadowSize;
+        }
+        return o_CreateTexture(device, w, h, levels, usage, format, pool, out, shared);
+    }
+
+    HRESULT STDMETHODCALLTYPE h_CreateDepthStencil(IDirect3DDevice9* device, UINT w, UINT h, D3DFORMAT format,
+                                                   D3DMULTISAMPLE_TYPE ms, DWORD q, BOOL discard,
+                                                   IDirect3DSurface9** out, HANDLE* shared)
+    {
+        if (w == SHADOW_MAP && h == SHADOW_MAP && format == D3DFMT_D16)
+            w = h = ShadowSize();
+        return o_CreateDepthStencil(device, w, h, format, ms, q, discard, out, shared);
+    }
+
+    // The engine keeps a one-texel border empty around each shadow map with a scissor
+    // rectangle (1, 1)-(254, 254): on a larger map it grows with it, or only the corner is drawn.
+    HRESULT STDMETHODCALLTYPE h_SetScissor(IDirect3DDevice9* device, const RECT* rect)
+    {
+        if (rect && g_shadowSize != SHADOW_MAP && rect->right <= LONG(SHADOW_MAP) && rect->bottom <= LONG(SHADOW_MAP))
+        {
+            IDirect3DSurface9* target = nullptr;
+            D3DSURFACE_DESC desc{};
+            const bool shadow = SUCCEEDED(device->GetRenderTarget(0, &target)) && target &&
+                                SUCCEEDED(target->GetDesc(&desc)) && desc.Format == D3DFMT_R16F &&
+                                desc.Width == g_shadowSize && desc.Height == g_shadowSize;
+            if (target)
+                target->Release();
+            if (shadow)
+            {
+                const LONG k = LONG(g_shadowSize / SHADOW_MAP);
+                const RECT scaled{rect->left * k, rect->top * k, rect->right * k, rect->bottom * k};
+                return o_SetScissor(device, &scaled);
+            }
+        }
+        return o_SetScissor(device, rect);
+    }
+
+    // The engine draws its scene into a texture and copies it for its effects: FXAA runs on
+    // the scene just before the first of those copies.
+    HRESULT STDMETHODCALLTYPE h_StretchRect(IDirect3DDevice9* device, IDirect3DSurface9* src, const RECT* sr,
+                                            IDirect3DSurface9* dst, const RECT* dr, D3DTEXTUREFILTERTYPE filter)
+    {
+        Fxaa::BeforeCopy(device, src, g_state.frames, {o_SetTexture, o_SetSamplerState, o_StretchRect});
+        return o_StretchRect(device, src, sr, dst, dr, filter);
+    }
+
     void HookDevice(IDirect3DDevice9* device)
     {
+        ReplaceInVtable(device, VT_DEVICE_CREATETEXTURE, reinterpret_cast<void*>(&h_CreateTexture),
+                        reinterpret_cast<void**>(&o_CreateTexture), "Device::CreateTexture");
+        ReplaceInVtable(device, VT_DEVICE_CREATEDEPTHSTENCIL, reinterpret_cast<void*>(&h_CreateDepthStencil),
+                        reinterpret_cast<void**>(&o_CreateDepthStencil), "Device::CreateDepthStencilSurface");
+        ReplaceInVtable(device, VT_DEVICE_STRETCHRECT, reinterpret_cast<void*>(&h_StretchRect),
+                        reinterpret_cast<void**>(&o_StretchRect), "Device::StretchRect");
+        ReplaceInVtable(device, VT_DEVICE_SETSCISSORRECT, reinterpret_cast<void*>(&h_SetScissor),
+                        reinterpret_cast<void**>(&o_SetScissor), "Device::SetScissorRect");
         D3DCAPS9 caps{};
         if (SUCCEEDED(device->GetDeviceCaps(&caps)))
         {

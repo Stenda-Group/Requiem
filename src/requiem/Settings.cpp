@@ -84,6 +84,8 @@ void Config::Load(const std::wstring& folder)
     s.nativeResolutionSet = ReadInt(L"Display", L"native_resolution_set", s.nativeResolutionSet) != 0;
     s.uiProbe = ReadInt(L"Display", L"ui_probe", s.uiProbe) != 0;
     s.anisotropy = ReadInt(L"Graphics", L"anisotropy", s.anisotropy);
+    s.antialiasing = ReadInt(L"Graphics", L"antialiasing", s.antialiasing) != 0;
+    s.shadowResolution = ReadInt(L"Graphics", L"shadow_resolution", s.shadowResolution);
     s.replaceTextures = ReadInt(L"Textures", L"replace", s.replaceTextures) != 0;
     s.dumpTextures = ReadInt(L"Textures", L"dump", s.dumpTextures) != 0;
     s.textureBudget = ReadInt(L"Textures", L"budget_mb", s.textureBudget);
@@ -131,6 +133,8 @@ void Config::Save()
     WriteValue(L"Display", L"ui_scale", uiScale);
     WriteValue(L"Display", L"native_resolution_set", s.nativeResolutionSet ? L"1" : L"0");
     WriteValue(L"Graphics", L"anisotropy", std::to_wstring(s.anisotropy));
+    WriteValue(L"Graphics", L"antialiasing", s.antialiasing ? L"1" : L"0");
+    WriteValue(L"Graphics", L"shadow_resolution", std::to_wstring(s.shadowResolution));
     WriteValue(L"Textures", L"replace", s.replaceTextures ? L"1" : L"0");
     WriteValue(L"Textures", L"dump", s.dumpTextures ? L"1" : L"0");
     WriteValue(L"Textures", L"budget_mb", std::to_wstring(s.textureBudget));

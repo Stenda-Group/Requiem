@@ -10,6 +10,7 @@
 #include "Textures.h"
 #include "Player.h"
 #include "Actors.h"
+#include "Fxaa.h"
 #include "FreeCam.h"
 #include "Mods.h"
 
@@ -422,7 +423,7 @@ namespace
             ImGui::SameLine();
             ImGui::TextDisabled("· %u Hz", p.FullScreen_RefreshRateInHz);
         }
-        Row("Antialiasing", p.MultiSampleType ? "%dx MSAA" : "Off", p.MultiSampleType);
+        Row("Antialiasing", "%s", !Config::Get().antialiasing ? "Off" : Fxaa::Active() ? "FXAA" : "FXAA (in missions)");
         if (Config::Get().horPlus && Display::HorPlusFactor() > 1.001f)
             Row("Field of view", "Hor+ (× %.2f wider)", Display::HorPlusFactor());
         else
@@ -541,6 +542,33 @@ namespace
         }
         Note("Keeps the original 4:3 vertical view and widens the sides, instead of cropping the top "
              "and bottom of the image on wide screens.");
+
+        SectionTitle("Antialiasing");
+        ImGui::Checkbox("Smooth the edges (FXAA)", &settings.antialiasing);
+        if (settings.antialiasing && Fxaa::Active())
+        {
+            ImGui::SameLine();
+            Pill("active", RED_SOFT);
+        }
+        Note("Smooths the jagged edges of walls, characters and objects in missions. Applied to the scene "
+             "before the game's interface, which stays sharp.");
+
+        SectionTitle("Shadows");
+        {
+            static const int SIZES[] = {256, 512, 1024, 2048};
+            static const char* LABELS[] = {"256 (original)", "512", "1024", "2048"};
+            int index = 0;
+            for (int i = 0; i < 4; ++i)
+                if (settings.shadowResolution >= SIZES[i])
+                    index = i;
+            RowLabel("Character shadow maps");
+            ImGui::SetNextItemWidth(Em() * 12.f);
+            if (ImGui::Combo("##shadows", &index, LABELS, 4))
+                settings.shadowResolution = SIZES[index];
+            Note("The shadows characters cast, drawn with more detail: sharp edges instead of blocks. They "
+                 "appear when shadows are switched on in the game's own options. Taken into account at the next "
+                 "start or change of resolution.");
+        }
 
         SectionTitle("Textures");
         RowLabel("Anisotropic filtering");
