@@ -121,6 +121,11 @@ void Screenshot::Request()
 
 void Screenshot::AfterFrame(IDirect3DDevice9* device, IDirect3DSurface9* backBuffer, unsigned long long frame)
 {
+    // tools\test.ps1 asks for its screenshot through this event, not a key: any key it
+    // pressed (F12, Scroll Lock…) was also taken by Steam or a capture tool running alongside.
+    static const HANDLE testRequest = CreateEventW(nullptr, FALSE, FALSE, L"Local\\RequiemScreenshot");
+    if (testRequest && WaitForSingleObject(testRequest, 0) == WAIT_OBJECT_0)
+        Request();
     const int autoFrame = Config::Get().autoScreenshotFrame;
     if (autoFrame > 0 && !g_autoDone && frame >= static_cast<unsigned long long>(autoFrame))
     {

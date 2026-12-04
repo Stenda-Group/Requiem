@@ -53,6 +53,7 @@ struct Settings
     int gamepadLookSpeed = 100;    // right stick, in percent (100 = 1500 mouse counts a second at full tilt)
     bool gamepadInvertY = false;   // right stick pushed up looks down
     std::string gamepadTestScript; // automated tests only: a scripted controller (never saved)
+    std::string displayTestSwitch; // automated tests only: "<seconds>:<width>x<height>", a resolution change (never saved)
 
     // [Keys] (Windows virtual-key codes, 0 = none)
     int keyGodMode = 0x61;         // numeric keypad 1

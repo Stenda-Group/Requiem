@@ -36,5 +36,10 @@ namespace Render
     // centred on its screen (a window as large as the screen then covers it exactly, without
     // the display mode change of fullscreen). Off: the window gets its frame back.
     void ApplyWindowStyle();
+    // Posted to the game's window after a Reset: the style is applied when the game is back
+    // in its message loop (Overlay's window procedure calls ApplyWindowStyle). Done inside the
+    // Reset, SetWindowPos had the game handle a resize in the middle of ChangeResolution, and
+    // it faulted (0x48FD43, a null pointer).
+    constexpr unsigned WINDOW_STYLE_MESSAGE = 0x8000 /* WM_APP */ + 0x152;
     const State& Get();
 }

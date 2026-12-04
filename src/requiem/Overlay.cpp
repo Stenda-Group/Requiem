@@ -159,6 +159,11 @@ namespace
 
     LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM w, LPARAM l)
     {
+        if (message == Render::WINDOW_STYLE_MESSAGE)
+        {
+            Render::ApplyWindowStyle();
+            return 0;
+        }
         if (message == WM_ACTIVATE)
             Log::Write("Game window %s", LOWORD(w) ? "activated" : "deactivated");
         else if (message == WM_KILLFOCUS)
@@ -552,11 +557,12 @@ namespace
         if (PrimaryButton("  Apply  "))
         {
             Display::Request(modes[choice]);
-            Toast("Resolution applied");
+            Toast(Player::InMission() ? "Resolution applied when you leave the mission" : "Resolution applied");
         }
         ImGui::EndDisabled();
         Note("The same list as the game's Options menu: every mode your screen offers, ultrawide and 4K "
-             "included. The choice is saved to HitmanBloodMoney.ini.");
+             "included. The choice is saved to HitmanBloodMoney.ini. The engine cannot change it during a "
+             "mission: chosen there, it applies once you are back in the menus.");
 
         SectionTitle("Field of view");
         ImGui::Checkbox("Hor+ widescreen field of view", &settings.horPlus);

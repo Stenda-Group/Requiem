@@ -2,6 +2,7 @@
 #include "Game.h"
 #include "Log.h"
 #include "Pattern.h"
+#include "Player.h"
 #include "Render.h"
 #include "Settings.h"
 
@@ -387,6 +388,23 @@ void Display::BeforeFrame(void* engine)
 
 void Display::AfterFrame(void* engine)
 {
+    // [Display] test_switch="<seconds>:<width>x<height>": the automated tests change the
+    // resolution as the menu's Apply button does, that many seconds after the first frame.
+    static const DWORD firstFrame = GetTickCount();
+    static bool testSwitchDone = false;
+    if (!testSwitchDone && !Config::Get().displayTestSwitch.empty())
+    {
+        unsigned seconds = 0;
+        Mode mode;
+        if (sscanf_s(Config::Get().displayTestSwitch.c_str(), "%u:%ux%u", &seconds, &mode.width, &mode.height) != 3)
+            testSwitchDone = true;
+        else if (GetTickCount() - firstFrame >= seconds * 1000)
+        {
+            testSwitchDone = true;
+            Request(mode);
+        }
+    }
+
     // ChangeResolution resizes the window and clears the renderer, which presents a
     // frame of its own: Flip runs again inside this call. It is therefore made after
     // the game's frame, without holding the lock, and never twice at once.
@@ -395,6 +413,11 @@ void Display::AfterFrame(void* engine)
         return;
     const Entry* entry = nullptr;
     Mode mode;
+    // The engine cannot change resolution during a mission: ChangeResolution then faults
+    // inside the game (0x48FD43, reading a null pointer), Requiem's features on or off.
+    // A choice made in a mission waits for the menus.
+    if (Player::InMission())
+        return;
     {
         std::lock_guard lock(g_lock);
         if (!g_requestPending)

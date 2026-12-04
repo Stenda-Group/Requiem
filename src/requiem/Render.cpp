@@ -251,7 +251,8 @@ namespace
             if (parameters->Windowed)
             {
                 g_framed = true; // a change of mode may have given the window its frame back
-                WindowStyle(Config::Get().borderless);
+                if (Config::Get().borderless)
+                    PostMessageW(g_state.window, Render::WINDOW_STYLE_MESSAGE, 0, 0);
             }
         }
         else

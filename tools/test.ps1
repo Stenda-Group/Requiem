@@ -95,10 +95,10 @@ public static extern bool WritePrivateProfileString(string section, string key, 
 '@
 # With -Keys, the last key (F12) takes the screenshot, not a frame number.
 [Requiem.Ini]::WritePrivateProfileString('Screenshot', 'auto_frame', $(if ($Keys) { '0' } else { "$Frame" }), $ini) | Out-Null
-# F12 is also Steam's screenshot key: every test filled Steam's screenshot folder. During
-# the test Requiem takes its screenshot on Scroll Lock, which Steam leaves alone, and the
-# "F12" of -Keys presses Scroll Lock.
-[Requiem.Ini]::WritePrivateProfileString('Screenshot', 'key', '145', $ini) | Out-Null
+# No key takes the test's screenshot: F12 is also Steam's, and any other may belong to a
+# capture tool (Lightshot…). The "F12" of -Keys sets Requiem's "RequiemScreenshot" event
+# instead, and Requiem's own screenshot key is off during the test.
+[Requiem.Ini]::WritePrivateProfileString('Screenshot', 'key', '0', $ini) | Out-Null
 # The engine pauses without focus: during the test it keeps running.
 [Requiem.Ini]::WritePrivateProfileString('Game', 'run_in_background', '1', $ini) | Out-Null
 # Videos do not go through Flip: they are skipped to reach the menu.
@@ -136,7 +136,7 @@ try {
     $seen = $false
     if ($Keys) {
         $codes = @{ UP = 0x26; DOWN = 0x28; LEFT = 0x25; RIGHT = 0x27; RETURN = 0x0D; ESCAPE = 0x1B; SPACE = 0x20;
-                    PGUP = 0x21; PGDN = 0x22; F9 = 0x78; F12 = 0x91; SCROLL = 0x91; SHIFT = 0x10; CONTROL = 0x11 }
+                    PGUP = 0x21; PGDN = 0x22; F9 = 0x78; SHIFT = 0x10; CONTROL = 0x11 }
         foreach ($n in 0..9) { $codes["NUM$n"] = 0x60 + $n }
         foreach ($c in [char[]]'ABCDEFGHIJKLMNOPQRSTUVWXYZ') { $codes["$c"] = [int]$c }
         while (-not (Get-Process HitmanBloodMoney -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
@@ -152,7 +152,12 @@ try {
                 [Requiem.Input]::Front($window)
                 Start-Sleep -Milliseconds 150
             }
-            if ($name -match '^CLICK@(\d+),(\d+)$') { [Requiem.Input]::Click($window, [int]$Matches[1], [int]$Matches[2]) }
+            if ($name -eq 'F12') {
+                $event = $null
+                if ([Threading.EventWaitHandle]::TryOpenExisting('Local\RequiemScreenshot', [ref]$event)) { [void]$event.Set(); $event.Dispose() }
+                else { 'Screenshot event not found (Requiem not loaded?)' }
+            }
+            elseif ($name -match '^CLICK@(\d+),(\d+)$') { [Requiem.Input]::Click($window, [int]$Matches[1], [int]$Matches[2]) }
             elseif ($name -match '^MOVE@(-?\d+),(-?\d+)$') { [Requiem.Input]::Move([int]$Matches[1], [int]$Matches[2]) }
             elseif ($name -match '^(\w+)\*([\d.]+)$') { [Requiem.Input]::Hold([byte]$codes[$Matches[1].ToUpper()], [int]([double]$Matches[2] * 1000)) }
             else { [Requiem.Input]::Key([byte]$codes[$name.ToUpper()]) }
