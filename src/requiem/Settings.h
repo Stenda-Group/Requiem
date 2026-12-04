@@ -10,6 +10,7 @@ struct Settings
     bool unlockMissions = false;   // every mission in the mission list, whatever the profile has completed
     bool freeSaves = true;         // saving in a mission as often as wanted, whatever the difficulty
     bool trespassHud = true;       // "Trespassing" on the screen while 47's clothes do not allow where he is
+    bool suspicionHud = true;      // "Suspicious" / "Spotted" on the screen, from the game's suspicion meter
 
     // [Display]
     bool horPlus = true;           // Hor+ field of view on wide screens (otherwise the original Vert-)

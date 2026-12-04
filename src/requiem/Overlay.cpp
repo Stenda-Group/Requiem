@@ -1072,6 +1072,9 @@ namespace
         Note("As in the later games: \"Trespassing\" above the health bar while 47's clothes do not "
              "allow where he stands, \"Hostile area\" where guards shoot on sight. In the language chosen "
              "in Requiem's launcher.");
+        ImGui::Checkbox("Show when 47 is suspected", &settings.suspicionHud);
+        Note("Above it, from the game's own suspicion meter: \"Suspicious\" once it turns yellow, "
+             "\"Spotted\" in red when it is full.");
         ImGui::Checkbox("Save as often as you like", &settings.freeSaves);
         Note("In a mission, Save in the pause menu no longer stops at the difficulty's limit (7 on Normal, "
              "3 on Expert). Professional keeps its rule: no saving.");
@@ -1711,66 +1714,148 @@ namespace
         return g_fontBrand;
     }
 
-    // "Trespassing" over 47's health, where the game's own HUD is: a dark band that fades to
-    // the right, a coloured edge, a no-entry sign. It slides in and out; in a hostile area it is
-    // red and its edge beats.
-    void Trespassing(float dt)
+    const char* SuspicionText(bool detected)
     {
-        static float shown = 0.f, clock = 0.f;
-        static bool hostile = false;
-        const Awareness::Hitman h = Awareness::State();
-        const bool on = Config::Get().trespassHud && !HudHidden() && h.trespass != Awareness::Zone::None;
-        if (on)
-            hostile = h.trespass == Awareness::Zone::Hostile;
-        shown = std::clamp(shown + (on ? dt : -dt) / 0.3f, 0.f, 1.f);
-        clock = shown > 0.f ? clock + dt : 0.f;
-        if (shown <= 0.f)
+        const std::string language = Language();
+        if (language == "fr") return detected ? "DÉTECTÉ" : "SOUPÇONNEUX";
+        if (language == "es") return detected ? "DETECTADO" : "SOSPECHOSO";
+        if (language == "it") return detected ? "SCOPERTO" : "SOSPETTO";
+        if (language == "ru") return detected ? "ОБНАРУЖЕН" : "ПОДОЗРЕНИЕ";
+        return detected ? "SPOTTED" : "SUSPICIOUS";
+    }
+
+    enum class Sign { NoEntry, Eye, EyeOpen };
+
+    // One line of the status HUD: what it says, its colour, its sign, its fade.
+    struct StatusLine
+    {
+        float shown = 0.f;  // 0 hidden .. 1 in place
+        float clock = 0.f;  // seconds on screen, for the beat
+        const char* text = "";
+        ImVec4 tint{1.f, 1.f, 1.f, 1.f};
+        Sign sign = Sign::NoEntry;
+        bool beat = false;  // its edge pulses (hostile area, spotted)
+    };
+
+    void DrawSign(ImDrawList* list, Sign sign, ImVec2 centre, float icon, float u, ImU32 colour, ImU32 dark)
+    {
+        if (sign == Sign::NoEntry)
+        {
+            list->AddCircle(centre, icon * 0.5f - u, colour, 32, 2.2f * u);
+            list->AddRectFilled(ImVec2(centre.x - icon * 0.27f, centre.y - 1.4f * u),
+                                ImVec2(centre.x + icon * 0.27f, centre.y + 1.4f * u), colour, u);
             return;
-        const float alpha = EaseOut(shown);
-        const ImVec2 screen = ImGui::GetIO().DisplaySize;
+        }
+        // An eye: two arcs meeting at the corners, the pupil in the middle. Open (filled) when
+        // 47 has been spotted.
+        const float w = icon * 0.56f, h = icon * 0.34f;
+        constexpr int STEPS = 14;
+        ImVec2 points[STEPS * 2];
+        for (int i = 0; i < STEPS; ++i)
+        {
+            const float t = float(i) / float(STEPS - 1);
+            const float x = centre.x - w + 2.f * w * t, y = h * std::sin(3.14159265f * t);
+            points[i] = ImVec2(x, centre.y - y);
+            points[STEPS * 2 - 1 - i] = ImVec2(x, centre.y + y);
+        }
+        if (sign == Sign::EyeOpen)
+        {
+            list->AddConvexPolyFilled(points, STEPS * 2, colour);
+            list->AddCircleFilled(centre, h * 0.62f, dark, 20);
+        }
+        else
+        {
+            list->AddPolyline(points, STEPS * 2, colour, ImDrawFlags_Closed, 2.f * u);
+            list->AddCircleFilled(centre, h * 0.5f, colour, 20);
+        }
+    }
+
+    // A dark band that fades to the right, thin lines above and below, a coloured edge, the
+    // sign and the word. "bottom" is where its lower edge goes; it slides in from the left.
+    void DrawStatusLine(ImDrawList* list, const StatusLine& line, float bottom, float u)
+    {
+        const float alpha = EaseOut(line.shown);
+        ImFont* font = FontFor(line.text);
+        const float size = 22.f * u, spacing = 1.6f * u;
+        const float height = 36.f * u, edge = 3.f * u, icon = 20.f * u;
+        const float textWidth = SpacedWidth(font, size, spacing, line.text);
+        const float width = edge + 12.f * u + icon + 11.f * u + textWidth + 64.f * u;
+        const float left = 48.f * u - (1.f - alpha) * 18.f * u;
+        const ImVec2 min(std::floor(left), std::floor(bottom - height)), max(std::floor(left + width), std::floor(bottom));
+        const ImVec4 tint = line.tint;
+        const float beat = line.beat ? 0.65f + 0.35f * std::cos(line.clock * 6.f) : 1.f;
+        const auto rgba = [&](ImVec4 c, float a) { return ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, a * alpha)); };
+
+        const float solid = min.x + (max.x - min.x) * 0.55f;
+        const ImU32 band = IM_COL32(6, 6, 8, int(200 * alpha)), none = IM_COL32(6, 6, 8, 0);
+        list->AddRectFilled(min, ImVec2(solid, max.y), band);
+        list->AddRectFilledMultiColor(ImVec2(solid, min.y), max, band, none, none, band);
+        list->AddRectFilledMultiColor(min, ImVec2(min.x + 90.f * u, max.y), rgba(tint, 0.22f), rgba(tint, 0.f), rgba(tint, 0.f),
+                                      rgba(tint, 0.22f));
+        const float rule = std::max(1.f, u);
+        list->AddRectFilledMultiColor(min, ImVec2(max.x, min.y + rule), rgba(tint, 0.6f), rgba(tint, 0.f), rgba(tint, 0.f),
+                                      rgba(tint, 0.6f));
+        list->AddRectFilledMultiColor(ImVec2(min.x, max.y - rule), max, rgba(tint, 0.6f), rgba(tint, 0.f), rgba(tint, 0.f),
+                                      rgba(tint, 0.6f));
+        list->AddRectFilled(min, ImVec2(min.x + edge, max.y), rgba(tint, beat));
+
+        const ImVec2 centre(min.x + edge + 12.f * u + icon * 0.5f, (min.y + max.y) * 0.5f);
+        DrawSign(list, line.sign, centre, icon, u, rgba(tint, 1.f), IM_COL32(6, 6, 8, int(230 * alpha)));
+
+        const ImVec2 at(centre.x + icon * 0.5f + 11.f * u, std::floor((min.y + max.y - size) * 0.5f));
+        SpacedText(list, font, size, spacing, ImVec2(at.x + u, at.y + u), IM_COL32(0, 0, 0, int(160 * alpha)), line.text);
+        SpacedText(list, font, size, spacing, at, rgba(ImVec4(0.97f, 0.96f, 0.94f, 1.f), 1.f), line.text);
+    }
+
+    // Over 47's health, where the game's own HUD is, as the later games show it: how far he
+    // is suspected (from the game's meter: yellow "Suspicious", red "Spotted"), and whether
+    // he is trespassing. Each line slides in and out; the one above follows when the lower
+    // one goes.
+    void StatusHud(float dt)
+    {
+        static StatusLine trespass, suspicion;
+        const Settings& s = Config::Get();
+        const Awareness::Hitman h = Awareness::State();
+        const bool hidden = HudHidden();
+
+        const bool trespassing = s.trespassHud && !hidden && h.trespass != Awareness::Zone::None;
+        if (trespassing)
+        {
+            const bool hostile = h.trespass == Awareness::Zone::Hostile;
+            trespass.text = TrespassText(hostile);
+            trespass.tint = hostile ? ImVec4(0.92f, 0.16f, 0.14f, 1.f) : ImVec4(1.f, 0.56f, 0.16f, 1.f);
+            trespass.sign = Sign::NoEntry;
+            trespass.beat = hostile;
+        }
+        const bool suspected = s.suspicionHud && !hidden && h.alert != Awareness::Hitman::Alert::None;
+        if (suspected)
+        {
+            const bool detected = h.alert == Awareness::Hitman::Alert::Detected;
+            suspicion.text = SuspicionText(detected);
+            suspicion.tint = detected ? ImVec4(0.92f, 0.16f, 0.14f, 1.f) : ImVec4(1.f, 0.84f, 0.22f, 1.f);
+            suspicion.sign = detected ? Sign::EyeOpen : Sign::Eye;
+            suspicion.beat = detected;
+        }
+        for (auto [line, on] : {std::pair{&trespass, trespassing}, std::pair{&suspicion, suspected}})
+        {
+            line->shown = std::clamp(line->shown + (on ? dt : -dt) / 0.3f, 0.f, 1.f);
+            line->clock = line->shown > 0.f ? line->clock + dt : 0.f;
+        }
+        if (trespass.shown <= 0.f && suspicion.shown <= 0.f)
+            return;
+
         // The game's HUD is laid out for 1080 lines and enlarged by UiScale; its health box
         // starts 48 pixels from the left and its top is 100 above the bottom.
         const float u = UiScale::Current();
         ImDrawList* list = ImGui::GetBackgroundDrawList();
-        const char* text = TrespassText(hostile);
-        ImFont* font = FontFor(text);
-        const float size = 22.f * u, spacing = 1.6f * u;
-        const float height = 36.f * u, edge = 3.f * u, icon = 20.f * u;
-        const float textWidth = SpacedWidth(font, size, spacing, text);
-        const float width = edge + 12.f * u + icon + 11.f * u + textWidth + 64.f * u;
-        const float left = 48.f * u - (1.f - alpha) * 18.f * u;
-        const float bottom = screen.y - 112.f * u;
-        const ImVec2 min(std::floor(left), std::floor(bottom - height)), max(std::floor(left + width), std::floor(bottom));
-        const ImVec4 tint = hostile ? ImVec4(0.92f, 0.16f, 0.14f, 1.f) : ImVec4(1.f, 0.70f, 0.18f, 1.f);
-        const float beat = hostile ? 0.65f + 0.35f * std::cos(clock * 6.f) : 1.f;
-        const auto rgba = [&](ImVec4 c, float a) { return ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, a * alpha)); };
-
-        // The band: dark, fading out to the right, a hint of its colour behind the edge.
-        const float solid = min.x + (max.x - min.x) * 0.55f;
-        list->AddRectFilled(min, ImVec2(solid, max.y), IM_COL32(6, 6, 8, int(200 * alpha)));
-        list->AddRectFilledMultiColor(ImVec2(solid, min.y), max, IM_COL32(6, 6, 8, int(200 * alpha)), IM_COL32(6, 6, 8, 0),
-                                      IM_COL32(6, 6, 8, 0), IM_COL32(6, 6, 8, int(200 * alpha)));
-        list->AddRectFilledMultiColor(min, ImVec2(min.x + 90.f * u, max.y), rgba(tint, 0.22f), rgba(tint, 0.f), rgba(tint, 0.f),
-                                      rgba(tint, 0.22f));
-        // Thin lines above and below, fading the same way.
-        const float line = std::max(1.f, u);
-        list->AddRectFilledMultiColor(min, ImVec2(max.x, min.y + line), rgba(tint, 0.6f), rgba(tint, 0.f), rgba(tint, 0.f),
-                                      rgba(tint, 0.6f));
-        list->AddRectFilledMultiColor(ImVec2(min.x, max.y - line), max, rgba(tint, 0.6f), rgba(tint, 0.f), rgba(tint, 0.f),
-                                      rgba(tint, 0.6f));
-        list->AddRectFilled(min, ImVec2(min.x + edge, max.y), rgba(tint, beat));
-
-        // The no-entry sign: a ring and its bar.
-        const ImVec2 centre(min.x + edge + 12.f * u + icon * 0.5f, (min.y + max.y) * 0.5f);
-        list->AddCircle(centre, icon * 0.5f - u, rgba(tint, 1.f), 32, 2.2f * u);
-        list->AddRectFilled(ImVec2(centre.x - icon * 0.27f, centre.y - 1.4f * u), ImVec2(centre.x + icon * 0.27f, centre.y + 1.4f * u),
-                            rgba(tint, 1.f), u);
-
-        // The word, with a soft shadow.
-        const ImVec2 at(centre.x + icon * 0.5f + 11.f * u, std::floor((min.y + max.y - size) * 0.5f));
-        SpacedText(list, font, size, spacing, ImVec2(at.x + u, at.y + u), IM_COL32(0, 0, 0, int(160 * alpha)), text);
-        SpacedText(list, font, size, spacing, at,
-                   hostile ? rgba(ImVec4(1.f, 0.86f, 0.84f, 1.f), 1.f) : rgba(ImVec4(0.97f, 0.96f, 0.94f, 1.f), 1.f), text);
+        float bottom = ImGui::GetIO().DisplaySize.y - 112.f * u;
+        for (const StatusLine* line : {&trespass, &suspicion})
+        {
+            if (line->shown <= 0.f)
+                continue;
+            DrawStatusLine(list, *line, bottom, u);
+            bottom -= (36.f + 6.f) * u * EaseOut(line->shown);
+        }
     }
 
     // During Instinct, a white dot over the head of everyone who could see through 47's
@@ -1839,7 +1924,7 @@ void Overlay::Draw(IDirect3DDevice9* device)
 
     CaptureKey();
     if (!g_open && g_openAnim <= 0.f && !settings.showFps && g_noticeTime <= 0.f &&
-        !(Player::InMission() && (settings.actorLabels || settings.trespassHud || settings.instinctEnforcers)))
+        !(Player::InMission() && (settings.actorLabels || settings.trespassHud || settings.suspicionHud || settings.instinctEnforcers)))
         return;
 
     ImGui_ImplDX9_NewFrame();
@@ -1869,7 +1954,7 @@ void Overlay::Draw(IDirect3DDevice9* device)
 
     ActorLabels();
     Enforcers();
-    Trespassing(dt);
+    StatusHud(dt);
     if (g_openAnim > 0.f)
         MainWindow(dt);
     else

@@ -37,7 +37,11 @@ namespace Awareness
         Zone trespass = Zone::None;
         bool disguised = false;
         int suitGroup = -1;    // disguise group of what he wears (-1 for his own suit)
-        float suspicion = 0.f; // the HUD's meter, 0..1
+        float suspicion = 0.f; // the HUD's meter, 0..1: where it is heading (ZOSD::m_fTargetTension)
+        float shown = 0.f;     // what it shows now, 0..1, which follows the first
+        // As the meter's colours say it (ZOSD::SetTension: 30 when someone takes an interest,
+        // 60 for a trespasser, 100 when 47 is spotted): its level now, read from what it shows.
+        enum class Alert { None, Suspicious, Detected } alert = Alert::None;
         int witnesses = 0;
     };
     Hitman State();

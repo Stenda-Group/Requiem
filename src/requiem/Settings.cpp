@@ -82,6 +82,7 @@ void Config::Load(const std::wstring& folder)
     s.unlockMissions = ReadInt(L"Game", L"unlock_missions", s.unlockMissions) != 0;
     s.freeSaves = ReadInt(L"Game", L"free_saves", s.freeSaves) != 0;
     s.trespassHud = ReadInt(L"Game", L"trespass_hud", s.trespassHud) != 0;
+    s.suspicionHud = ReadInt(L"Game", L"suspicion_hud", s.suspicionHud) != 0;
     s.horPlus = ReadInt(L"Display", L"hor_plus", s.horPlus) != 0;
     s.uiScale = ReadFloat(L"Display", L"ui_scale", s.uiScale);
     s.nativeResolutionSet = ReadInt(L"Display", L"native_resolution_set", s.nativeResolutionSet) != 0;
@@ -145,6 +146,7 @@ void Config::Save()
     WriteValue(L"Game", L"unlock_missions", s.unlockMissions ? L"1" : L"0");
     WriteValue(L"Game", L"free_saves", s.freeSaves ? L"1" : L"0");
     WriteValue(L"Game", L"trespass_hud", s.trespassHud ? L"1" : L"0");
+    WriteValue(L"Game", L"suspicion_hud", s.suspicionHud ? L"1" : L"0");
     WriteValue(L"Display", L"hor_plus", s.horPlus ? L"1" : L"0");
     wchar_t uiScale[16];
     swprintf_s(uiScale, L"%.2f", s.uiScale);

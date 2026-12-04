@@ -24,6 +24,7 @@ namespace
 
     // Fields of the release build (ReHitman's names, offsets read in its code).
     constexpr uint32_t OSD = 0xA4C;              // ZHM3GameData::m_pOSD
+    constexpr uint32_t OSD_SHOWN = 0x164;        // the suspicion meter as drawn, 0..100
     constexpr uint32_t OSD_TENSION = 0x168;      // the suspicion meter's target, 0..100
     constexpr uint32_t LEVEL_CONTROL = 0xA48;    // ZHM3GameData::m_pLevelControl
     constexpr uint32_t WITNESSES = 0x488;        // its witnesses' REFTAB32 count
@@ -204,9 +205,17 @@ void Awareness::Frame()
     }
     if (const uint8_t* game = Player::GameData())
     {
-        float tension = 0.f;
-        if (const auto* osd = static_cast<const uint8_t*>(Deref(game, OSD)); osd && Read(osd + OSD_TENSION, tension))
-            state.suspicion = std::isfinite(tension) ? std::fmin(std::fmax(tension / 100.f, 0.f), 1.f) : 0.f;
+        const auto unit = [](float v) { return std::isfinite(v) ? std::fmin(std::fmax(v / 100.f, 0.f), 1.f) : 0.f; };
+        float tension = 0.f, shown = 0.f;
+        if (const auto* osd = static_cast<const uint8_t*>(Deref(game, OSD)); osd && Read(osd + OSD_TENSION, tension) &&
+                                                                              Read(osd + OSD_SHOWN, shown))
+        {
+            state.suspicion = unit(tension);
+            state.shown = unit(shown);
+            state.alert = state.shown >= 0.99f ? Hitman::Alert::Detected
+                        : state.shown >= 0.29f ? Hitman::Alert::Suspicious
+                                               : Hitman::Alert::None;
+        }
         int count = 0;
         if (const auto* level = static_cast<const uint8_t*>(Deref(game, LEVEL_CONTROL)); level && Read(level + WITNESSES, count))
             state.witnesses = count >= 0 && count < 1000 ? count : 0;
