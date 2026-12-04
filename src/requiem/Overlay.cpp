@@ -11,6 +11,7 @@
 #include "Player.h"
 #include "Actors.h"
 #include "FreeCam.h"
+#include "Mods.h"
 
 #include <imgui.h>
 #include <imgui_impl_dx9.h>
@@ -945,6 +946,24 @@ namespace
         ImGui::Checkbox("Unlock every mission", &settings.unlockMissions);
         Note("The mission list shows all thirteen missions, whatever the profile has completed. "
              "Nothing is written to the profile. Takes effect the next time the list opens.");
+
+        SectionTitle("Mods");
+        {
+            const std::vector<Mods::Entry> mods = Mods::List();
+            if (mods.empty())
+                Note("No mod in Requiem\\mods. A mod is a 32-bit DLL built against sdk\\RequiemMod.h.");
+            for (const Mods::Entry& mod : mods)
+            {
+                RowLabel(mod.name.c_str());
+                if (mod.active)
+                    ImGui::TextColored(GOOD, "%s%s%s", mod.version.c_str(), mod.author.empty() ? "" : "  by ",
+                                       mod.author.c_str());
+                else
+                    ImGui::TextColored(RED_SOFT, "%s", mod.problem.c_str());
+            }
+            if (!mods.empty())
+                Note("Loaded from Requiem\\mods when the game starts. Delete a DLL to remove its mod.");
+        }
 
         ImGui::Dummy(ImVec2(0.f, Em() * 0.4f));
         if (PrimaryButton("  Save settings  "))

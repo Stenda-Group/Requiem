@@ -57,6 +57,10 @@ and an in-game menu, without touching a single game file.**
 - 🪟 **Keep running in the background** — the engine normally pauses as soon as it loses focus.
 - 📸 **Screenshots (F12)** of the final image, menu included, in `Requiem\screenshots\`.
 - 🧩 **No injector, no patched executable.** Requiem loads itself through a DLL the game already looks for.
+- 🔌 **Mods as DLLs.** Every DLL of `Requiem\mods` is loaded at start-up and receives the game's events (mission
+  start and end, every frame, an actor killed or knocked out, 47's death) through one plain C header,
+  `sdk/RequiemMod.h`, with functions to read and act on the mission (actors, 47's position, game speed, messages
+  on screen). A mod that faults is switched off, the game goes on. `sdk/example/ExampleMod.c` is a working one.
 
 <div align="center">
 <img src="assets/menu.png" alt="Requiem's menu: a bar of tabs along the top of the screen, the Display tab open" width="100%">
@@ -163,6 +167,36 @@ The resolution itself stays where the game keeps it: `Resolution` in `HitmanBloo
   developers' own free camera, still in the build but bound to no key, does) and Requiem places the camera
   geometry itself with its virtual `SetRootTM`; DirectInput gives the game nothing and the mouse turns the view.
 
+## Writing a mod
+
+A mod is a 32-bit DLL that exports one function. It includes `sdk/RequiemMod.h` and nothing else — plain C,
+so any compiler that makes 32-bit Windows DLLs will do:
+
+```c
+#include "RequiemMod.h"
+
+static const RequiemApi* api;
+
+static void OnActorDied(const RequiemActor* actor)
+{
+    if (actor->kind == REQUIEM_TARGET)
+        api->Notify("Target down");
+}
+
+REQUIEM_EXPORT int RequiemModLoad(const RequiemApi* a, RequiemModInfo* info, RequiemEvents* events)
+{
+    api = a;
+    strcpy_s(info->name, sizeof(info->name), "My mod");
+    events->OnActorDied = OnActorDied;
+    return 1;
+}
+```
+
+Put the DLL in `<game>\Requiem\mods\` and start the game: *Settings › Mods* lists it, `requiem.log` shows what it
+writes with `api->Log`. Every event comes on the game's thread, outside Direct3D's drawing. The example,
+`sdk/example/ExampleMod.c` ("Mission tally"), is built and installed with Requiem: it announces each target that
+goes down and sums the mission up in the log; delete `Requiem\mods\ExampleMod.dll` to remove it.
+
 ## Game build
 
 The Steam executable is **`blood-build3-20060601-26089`**, packed on disk and unpacked at start-up. The last
@@ -178,8 +212,9 @@ not apply to the Steam build, which is why Requiem only works with byte patterns
    sharper shadows, draw distance and LOD, depth buffer exposed to ReShade.
 4. **Ray tracing (experimental)** — RTX Remix targets fixed-function DirectX 8/9 games and Blood Money uses
    shaders: to be tried, not promised.
-5. **Mod SDK** — player options ✅, actors ✅, free camera ✅, configurable keys ✅; next: mods as DLLs with engine events (mission start, frame, kill, detection), on ReHitman's engine
-   types.
+5. **Mod SDK** — player options ✅, actors ✅, free camera ✅, configurable keys ✅, mods as DLLs with engine
+   events ✅ (mission start and end, frame, kill, knock-out, 47's death); next: detection and alarms, mods drawing
+   in the menu, on ReHitman's engine types.
 
 ## Building
 

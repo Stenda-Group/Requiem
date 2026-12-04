@@ -470,3 +470,11 @@ const char* Actors::StateName(int state)
     default: return "?";
     }
 }
+
+bool Actors::ReadOne(void* actor, Info& info)
+{
+    if (!actor || !Read(actor, info))
+        return false;
+    MakeLabels(info);
+    return true;
+}

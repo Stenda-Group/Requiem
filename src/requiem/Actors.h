@@ -65,6 +65,9 @@ namespace Actors
     // Copy of every live actor, read now. Unreadable entries are skipped.
     std::vector<Info> Snapshot();
 
+    // One actor (47 included), read now; false if it cannot be read.
+    bool ReadOne(void* actor, Info& info);
+
     bool Available();
 
     const char* KindName(int kind);

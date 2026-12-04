@@ -1,0 +1,30 @@
+// Mods: 32-bit DLLs in Requiem\mods, loaded at start-up, which receive the game's events
+// through the C interface of sdk/RequiemMod.h (the only file a mod needs).
+//
+// Each mod exports RequiemModLoad(api, info, events). Requiem then calls the events it
+// filled in from the Flip hook, on the game's thread: mission start and end (47 appears,
+// disappears or changes), every frame, an actor dying or knocked out (a change of
+// m_ActorState between two frames), 47 dying. Every call is guarded: a mod that faults is
+// switched off and written to the log, the game goes on.
+#pragma once
+
+#include <string>
+#include <vector>
+
+namespace Mods
+{
+    // Loads every DLL of Requiem\mods.
+    void Load();
+
+    // Called by the Flip hook, after the player, camera and actor updates.
+    void Frame();
+
+    struct Entry
+    {
+        std::string file;
+        std::string name, author, version;
+        bool active = false;  // loaded and not switched off
+        std::string problem;  // why it is not active
+    };
+    std::vector<Entry> List();
+}

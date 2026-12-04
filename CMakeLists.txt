@@ -67,6 +67,7 @@ add_library(Requiem SHARED
     src/requiem/Player.cpp
     src/requiem/Actors.cpp
     src/requiem/FreeCam.cpp
+    src/requiem/Mods.cpp
     ${minhook_SOURCE_DIR}/src/buffer.c
     ${minhook_SOURCE_DIR}/src/hook.c
     ${minhook_SOURCE_DIR}/src/trampoline.c
@@ -92,6 +93,11 @@ set_source_files_properties(
     ${minhook_SOURCE_DIR}/src/trampoline.c ${minhook_SOURCE_DIR}/src/hde/hde32.c
     PROPERTIES COMPILE_OPTIONS "/W0")
 
+# ---------------------------------------------------------------- example mod
+# A mod needs nothing but sdk/RequiemMod.h: see sdk/example/ExampleMod.c.
+add_library(ExampleMod SHARED sdk/example/ExampleMod.c)
+
 # ---------------------------------------------------------------- installation
 install(TARGETS Loader RUNTIME DESTINATION "${GAME_INSTALL_PATH}")
 install(TARGETS Requiem RUNTIME DESTINATION "${GAME_INSTALL_PATH}/Requiem")
+install(TARGETS ExampleMod RUNTIME DESTINATION "${GAME_INSTALL_PATH}/Requiem/mods")

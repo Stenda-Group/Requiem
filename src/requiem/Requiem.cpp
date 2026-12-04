@@ -13,6 +13,7 @@
 #include "Actors.h"
 #include "FreeCam.h"
 #include "Log.h"
+#include "Mods.h"
 #include "Render.h"
 #include "Settings.h"
 #include "UiScale.h"
@@ -103,6 +104,7 @@ extern "C" __declspec(dllexport) void __cdecl RequiemStart()
     Actors::Install();
     FreeCam::Install();
     Videos::Install();
+    Mods::Load();
 }
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID)

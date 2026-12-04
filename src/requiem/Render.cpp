@@ -2,6 +2,7 @@
 #include "Textures.h"
 #include "Player.h"
 #include "Actors.h"
+#include "Mods.h"
 #include "FreeCam.h"
 #include "Display.h"
 #include "Log.h"
@@ -161,6 +162,7 @@ namespace
             Player::Frame();
             FreeCam::Frame();
             Actors::Frame();
+            Mods::Frame();
             Display::BeforeFrame(engine);
             IDirect3DSurface9* backBuffer = nullptr;
             chain->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &backBuffer);
