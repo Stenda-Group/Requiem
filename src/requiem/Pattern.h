@@ -29,6 +29,12 @@ namespace Pattern
     // First match of an exact byte sequence (strings, constants).
     const uint8_t* FindBytes(Region region, std::span<const uint8_t> bytes);
 
+    // The virtual function table of a class, found through the run-time type information the
+    // game was built with (".?AV<name>@@", its type descriptor, the complete object locator
+    // that names it, the table that follows the locator). Only for classes without multiple
+    // inheritance; nullptr if not found.
+    void* const* Vtable(Region region, const char* className);
+
     // Target of a relative call or jump (E8/E9 xx xx xx xx) located at "instruction".
     inline const uint8_t* RelativeTarget(const uint8_t* instruction)
     {

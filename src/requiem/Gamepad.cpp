@@ -195,6 +195,16 @@ namespace
     int g_wheel = 0;                      // notches not handed out yet
     bool g_mouseButtons[3]{};
     PadState g_last;                      // last frame's state, for the presses
+    bool g_instinct = false;              // the Instinct button, held in a mission
+
+    int InstinctButton()
+    {
+        const std::string& name = Config::Get().gamepadInstinct;
+        for (int b = 0; b < BUTTONS; ++b)
+            if (name == BUTTON_NAMES[b])
+                return b;
+        return -1;
+    }
     LARGE_INTEGER g_frequency{}, g_lastFrame{};
 
     // How far past the dead zone, 0..1, squared for fine aiming near the centre.
@@ -283,7 +293,7 @@ namespace
         "Y", "Holster, hold for the inventory",
         "RB / LB", "Reload / drop, hold to throw",
         "L3 / R3", "Lean left / right",
-        "D-pad", "Up, down: mouse wheel (walking speed, zoom); left, right: arrows",
+        "D-pad", "Up, down: mouse wheel (walking speed, zoom); left, right: arrows (left: Instinct, held, in a mission, unless set otherwise)",
         "Start / Back", "Pause menu, skip a cut-scene / map",
         nullptr, nullptr};
 }
@@ -334,6 +344,14 @@ void Gamepad::Frame()
     g_connected = ScriptState(pad) || ReadXInput(pad);
     if (!g_connected)
         pad = {};
+    // The Instinct button belongs to Instinct alone in a mission (the menus keep it).
+    g_instinct = false;
+    const int instinct = InstinctButton();
+    if (instinct >= 0 && Player::InMission())
+    {
+        g_instinct = pad.buttons[instinct];
+        pad.buttons[instinct] = false;
+    }
     Translate(pad, seconds);
     g_last = pad;
 }
@@ -369,4 +387,17 @@ Gamepad::Status Gamepad::Get()
 const char* const* Gamepad::Layout()
 {
     return LAYOUT;
+}
+
+bool Gamepad::InstinctHeld()
+{
+    return g_connected && g_instinct;
+}
+
+const char* const* Gamepad::ButtonNames()
+{
+    static const char* names[BUTTONS + 1] = {};
+    for (int b = 0; b < BUTTONS; ++b)
+        names[b] = BUTTON_NAMES[b];
+    return names;
 }

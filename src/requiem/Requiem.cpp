@@ -11,6 +11,7 @@
 #include "Textures.h"
 #include "Missions.h"
 #include "Movement.h"
+#include "Instinct.h"
 #include "Player.h"
 #include "Actors.h"
 #include "FreeCam.h"
@@ -106,6 +107,7 @@ extern "C" __declspec(dllexport) void __cdecl RequiemStart()
     Gamepad::Install();
     Missions::Install();
     Movement::Install();
+    Instinct::Install();
     Actors::Install();
     FreeCam::Install();
     Videos::Install();

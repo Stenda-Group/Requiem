@@ -7,6 +7,7 @@
 #include "Fxaa.h"
 #include "Detail.h"
 #include "Gamepad.h"
+#include "Instinct.h"
 #include "Display.h"
 #include "Log.h"
 #include "Overlay.h"
@@ -56,6 +57,7 @@ namespace
     constexpr int VT_DEVICE_SETSCISSORRECT = 75;
     constexpr int VT_DEVICE_SETTEXTURE = 65;
     constexpr int VT_DEVICE_SETSAMPLERSTATE = 69;
+    constexpr int VT_DEVICE_DRAWINDEXEDPRIMITIVE = 82;
 
     using FnDirect3DCreate9 = IDirect3D9*(WINAPI*)(UINT);
     using FnCreateDevice = HRESULT(STDMETHODCALLTYPE*)(IDirect3D9*, UINT, D3DDEVTYPE, HWND, DWORD,
@@ -175,6 +177,7 @@ namespace
             Detail::Frame(engine);
             Textures::Frame();
             Gamepad::Frame();
+            Instinct::Frame();
             IDirect3DSurface9* backBuffer = nullptr;
             chain->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &backBuffer);
             BeforePresent(g_state.device, backBuffer);
@@ -367,12 +370,27 @@ namespace
     HRESULT STDMETHODCALLTYPE h_StretchRect(IDirect3DDevice9* device, IDirect3DSurface9* src, const RECT* sr,
                                             IDirect3DSurface9* dst, const RECT* dr, D3DTEXTUREFILTERTYPE filter)
     {
+        Instinct::SceneCopied(src);
         Fxaa::BeforeCopy(device, src, g_state.frames, {o_SetTexture, o_SetSamplerState, o_StretchRect});
         return o_StretchRect(device, src, sr, dst, dr, filter);
     }
 
+    // Instinct colours the actors' meshes by drawing them a second time, right after the
+    // game's own draw (Instinct.h).
+    Instinct::FnDrawIndexed o_DrawIndexedPrimitive = nullptr;
+    HRESULT STDMETHODCALLTYPE h_DrawIndexedPrimitive(IDirect3DDevice9* device, D3DPRIMITIVETYPE type, INT base,
+                                                     UINT minIndex, UINT vertices, UINT start, UINT count)
+    {
+        const HRESULT hr = o_DrawIndexedPrimitive(device, type, base, minIndex, vertices, start, count);
+        if (SUCCEEDED(hr) && Instinct::Tinting())
+            Instinct::AfterDraw(device, o_DrawIndexedPrimitive, type, base, minIndex, vertices, start, count);
+        return hr;
+    }
+
     void HookDevice(IDirect3DDevice9* device)
     {
+        ReplaceInVtable(device, VT_DEVICE_DRAWINDEXEDPRIMITIVE, reinterpret_cast<void*>(&h_DrawIndexedPrimitive),
+                        reinterpret_cast<void**>(&o_DrawIndexedPrimitive), "Device::DrawIndexedPrimitive");
         ReplaceInVtable(device, VT_DEVICE_CREATETEXTURE, reinterpret_cast<void*>(&h_CreateTexture),
                         reinterpret_cast<void**>(&o_CreateTexture), "Device::CreateTexture");
         ReplaceInVtable(device, VT_DEVICE_CREATEDEPTHSTENCIL, reinterpret_cast<void*>(&h_CreateDepthStencil),

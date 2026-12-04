@@ -29,6 +29,7 @@
 - 🎨 **Sharper pictures** — HD textures made on your own PC by an AI upscaler (keeping the grain of skin and cloth), antialiasing, better shadows and filtering.
 - 🏃 **High frame rates** — 47 no longer gets stuck in doorways above 60 fps, with no frame cap.
 - 🎮 **Xbox controller**, menus included.
+- 👁️ **Instinct** — hold mouse button 4 (or a controller button) to see civilians, guards and targets through the walls.
 - 🚀 **A launcher** — install, update, settings and mods in one window, in five languages.
 - 🎛️ **An in-game menu** — player options, free camera, every mission unlocked.
 - 🔌 **Mods** as plain DLLs, with a [one-header SDK](sdk/RequiemMod.h).

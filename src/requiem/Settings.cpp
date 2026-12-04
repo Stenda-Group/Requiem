@@ -61,6 +61,7 @@ namespace
         {L"Keys", L"noclip", "No clip", &Settings::keyNoclip},
         {L"Keys", L"hide_hud", "Hide the HUD", &Settings::keyHideHud},
         {L"Keys", L"free_camera", "Free camera", &Settings::keyFreeCam},
+        {L"Keys", L"instinct", "Instinct (held)", &Settings::keyInstinct},
     };
 }
 
@@ -109,6 +110,9 @@ void Config::Load(const std::wstring& folder)
     s.displayTestSwitch = ReadText(L"Display", L"test_switch", s.displayTestSwitch);
     s.actorLabels = ReadInt(L"Actors", L"labels", s.actorLabels) != 0;
     s.actorLabelRange = ReadFloat(L"Actors", L"label_range", s.actorLabelRange);
+    s.instinct = ReadInt(L"Instinct", L"enabled", s.instinct) != 0;
+    s.instinctRange = ReadFloat(L"Instinct", L"range", s.instinctRange);
+    s.gamepadInstinct = ReadText(L"Gamepad", L"instinct", s.gamepadInstinct);
     for (const KeyBinding& b : BINDINGS)
         s.*b.key = ReadInt(b.section, b.name, s.*b.key);
     s.overlayKey = ReadInt(L"Overlay", L"key", s.overlayKey);
@@ -170,6 +174,10 @@ void Config::Save()
     WriteValue(L"Actors", L"labels", s.actorLabels ? L"1" : L"0");
     swprintf_s(number, L"%.0f", s.actorLabelRange);
     WriteValue(L"Actors", L"label_range", number);
+    WriteValue(L"Instinct", L"enabled", s.instinct ? L"1" : L"0");
+    swprintf_s(number, L"%.0f", s.instinctRange);
+    WriteValue(L"Instinct", L"range", number);
+    WriteValue(L"Gamepad", L"instinct", Wide(s.gamepadInstinct));
     for (const KeyBinding& b : BINDINGS)
         WriteValue(b.section, b.name, std::to_wstring(s.*b.key));
     WriteValue(L"Overlay", L"key", std::to_wstring(s.overlayKey));

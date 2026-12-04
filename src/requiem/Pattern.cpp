@@ -3,6 +3,7 @@
 
 #include <windows.h>
 #include <algorithm>
+#include <string>
 #include <vector>
 
 namespace
@@ -79,4 +80,31 @@ const uint8_t* Pattern::FindBytes(Region region, std::span<const uint8_t> bytes)
     const auto* end = region.start + region.size;
     const auto* found = std::search(region.start, end, bytes.begin(), bytes.end());
     return found == end ? nullptr : found;
+}
+
+void* const* Pattern::Vtable(Region region, const char* className)
+{
+    std::string name = std::string(".?AV") + className + "@@";
+    const auto* text = FindBytes(region, std::span(reinterpret_cast<const uint8_t*>(name.c_str()), name.size() + 1));
+    if (!text)
+    {
+        Log::Write("Class %s not found", className);
+        return nullptr;
+    }
+    // TypeDescriptor: vtable pointer, spare, then the name.
+    const uint32_t descriptor = uint32_t(reinterpret_cast<uintptr_t>(text - 8));
+    const uint8_t* end = region.start + region.size;
+    for (const uint8_t* p = region.start; p + 20 <= end; p += 4)
+    {
+        // RTTICompleteObjectLocator: signature 0, offset 0, cdOffset, pTypeDescriptor, pClassDescriptor.
+        const auto* col = reinterpret_cast<const uint32_t*>(p);
+        if (col[3] != descriptor || col[0] != 0 || col[1] != 0)
+            continue;
+        const uint32_t address = uint32_t(reinterpret_cast<uintptr_t>(p));
+        for (const uint8_t* q = region.start; q + 8 <= end; q += 4)
+            if (*reinterpret_cast<const uint32_t*>(q) == address)
+                return reinterpret_cast<void* const*>(q + 4);
+    }
+    Log::Write("Vtable of %s not found", className);
+    return nullptr;
 }

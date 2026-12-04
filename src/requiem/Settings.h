@@ -45,6 +45,10 @@ struct Settings
     bool actorLabels = false;      // every actor's name over his head, in the world
     float actorLabelRange = 40.f;  // metres
 
+    // [Instinct] (held: the people of the mission seen through the walls, by what they are)
+    bool instinct = true;
+    float instinctRange = 50.f;    // metres
+
     // [Update]
     bool checkUpdates = true;      // read the latest GitHub release at start-up
 
@@ -52,6 +56,7 @@ struct Settings
     bool gamepad = true;           // an XInput controller plays the game as keyboard and mouse
     int gamepadLookSpeed = 100;    // right stick, in percent (100 = 1500 mouse counts a second at full tilt)
     bool gamepadInvertY = false;   // right stick pushed up looks down
+    std::string gamepadInstinct = "left"; // the controller button held for Instinct ("" = none)
     std::string gamepadTestScript; // automated tests only: a scripted controller (never saved)
     std::string displayTestSwitch; // automated tests only: "<seconds>:<width>x<height>", a resolution change (never saved)
 
@@ -65,6 +70,7 @@ struct Settings
     int keyNoclip = 0x67;          // 7
     int keyHideHud = 0x68;         // 8
     int keyFreeCam = 0x69;         // 9
+    int keyInstinct = 0x05;        // mouse button 4 (VK_XBUTTON1), held
 
     // [Videos]
     std::string skipVideos;        // names without extension, comma-separated ("*": all of them)

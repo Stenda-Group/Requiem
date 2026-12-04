@@ -30,4 +30,13 @@ namespace Input
     // movements are kept for the camera instead (counts, and wheel notches).
     void SetLook(bool on);
     void TakeLook(float& dx, float& dy, float& wheel);
+
+    // The mouse's own buttons (0 left, 1 right, 2 middle, 3 and 4 the side buttons) as
+    // DirectInput last gave them: Windows does not see them while the game holds the mouse.
+    bool MouseButton(int index);
+
+    // A key of the settings (Windows virtual-key code) held now: the mouse's buttons through
+    // DirectInput (VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2), the
+    // keyboard through Windows, only while the game's window is in front.
+    bool Held(int vk);
 }

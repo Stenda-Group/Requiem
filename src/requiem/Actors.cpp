@@ -369,6 +369,51 @@ bool Actors::Available()
     return g_available;
 }
 
+namespace
+{
+    // Separate from Groups: __try cannot share a function with objects to unwind.
+    bool ReadGroup(void* actor, Actors::Group& g)
+    {
+        __try
+        {
+            const uint8_t* a = static_cast<const uint8_t*>(actor);
+            const uint8_t* geom = *reinterpret_cast<uint8_t* const*>(a + BASE_GEOM);
+            const uint8_t* group = geom ? *reinterpret_cast<uint8_t* const*>(geom + GEOM_PARENT) : nullptr;
+            if (!group)
+                return false;
+            g.geom = group;
+            g.actor = actor;
+            g.kind = *reinterpret_cast<const int32_t*>(a + CHARACTER_TYPE);
+            g.state = *reinterpret_cast<const int8_t*>(a + ACTOR_STATE);
+            float mat[9];
+            Virtual<FnGetRootTM>(actor, VT_GET_ROOT_TM)(actor, mat, g.pos);
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return false;
+        }
+    }
+}
+
+std::vector<Actors::Group> Actors::Groups()
+{
+    std::vector<void*> actors;
+    {
+        std::lock_guard lock(g_lock);
+        actors = g_actors;
+    }
+    std::vector<Group> groups;
+    groups.reserve(actors.size());
+    for (void* actor : actors)
+    {
+        Group g;
+        if (ReadGroup(actor, g))
+            groups.push_back(g);
+    }
+    return groups;
+}
+
 std::vector<Actors::Info> Actors::Snapshot()
 {
     std::vector<void*> actors;

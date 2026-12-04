@@ -70,6 +70,18 @@ namespace Actors
 
     bool Available();
 
+    // What the renderer needs to tell an actor's meshes apart, read now: the actor's geometry
+    // group (the parent of its root bone, where its meshes hang), its kind and its state.
+    struct Group
+    {
+        const void* geom = nullptr;
+        void* actor = nullptr;
+        int kind = 0;
+        int state = 1;
+        float pos[3] = {}; // his feet
+    };
+    std::vector<Group> Groups();
+
     const char* KindName(int kind);
     const char* StateName(int state);
 

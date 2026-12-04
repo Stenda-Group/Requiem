@@ -41,6 +41,13 @@ namespace Gamepad
     };
     Status Get();
 
+    // The Instinct button ([Gamepad] instinct) held now, in a mission: that button then
+    // sends nothing else to the game.
+    bool InstinctHeld();
+
+    // The names a button can be given in requiem.ini ("a", "lb", "left"…), ended by nullptr.
+    const char* const* ButtonNames();
+
     // The button layout, for the menu: pairs of (button, what it does), ended by nullptrs.
     const char* const* Layout();
 }

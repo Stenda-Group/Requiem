@@ -81,6 +81,9 @@ namespace
         g_mouse.y = std::clamp(g_mouse.y + dy * speed, 0.f, h - 1.f);
     }
 
+    // The mouse's own buttons, before anything is added or taken away.
+    bool g_rawButtons[8]{};
+
     HRESULT AfterGetDeviceState(IDirectInputDevice8A* device, DWORD size, void* data, HRESULT result)
     {
         if (FAILED(result) || !data)
@@ -89,6 +92,12 @@ namespace
         if (kind == Kind::Mouse && (size == sizeof(DIMOUSESTATE) || size == sizeof(DIMOUSESTATE2)))
         {
             g_mouseSeen = true;
+            {
+                const auto* raw = static_cast<const DIMOUSESTATE2*>(data);
+                const int buttons = size == sizeof(DIMOUSESTATE2) ? 8 : 4;
+                for (int i = 0; i < buttons; ++i)
+                    g_rawButtons[i] = (raw->rgbButtons[i] & 0x80) != 0;
+            }
             // The controller's right stick and buttons, added to the mouse's own.
             const Gamepad::Mouse pad = Gamepad::TakeMouse();
             const bool* padKeys = Gamepad::Keys();
@@ -173,6 +182,14 @@ namespace
         const Kind kind = KindOf(device);
         if (kind == Kind::Mouse)
             g_mouseSeen = true;
+        if (kind == Kind::Mouse && items && !(flags & DIGDD_PEEK))
+            for (DWORD i = 0; i < *count; ++i)
+            {
+                const auto& item = *reinterpret_cast<const DIDEVICEOBJECTDATA*>(
+                    reinterpret_cast<const uint8_t*>(items) + i * objectSize);
+                if (item.dwOfs >= DIMOFS_BUTTON0 && item.dwOfs <= DIMOFS_BUTTON7)
+                    g_rawButtons[item.dwOfs - DIMOFS_BUTTON0] = (item.dwData & 0x80) != 0;
+            }
         if (kind == Kind::Keyboard && !Taken() && items && !(flags & DIGDD_PEEK) &&
             objectSize >= sizeof(DIDEVICEOBJECTDATA_DX3))
             AddPadKeys(objectSize, items, capacity, count);
@@ -337,4 +354,26 @@ void Input::TakeLook(float& dx, float& dy, float& wheel)
     dy = g_lookY;
     wheel = g_lookWheel;
     g_lookX = g_lookY = g_lookWheel = 0.f;
+}
+
+bool Input::MouseButton(int index)
+{
+    return index >= 0 && index < 8 && g_rawButtons[index];
+}
+
+bool Input::Held(int vk)
+{
+    switch (vk)
+    {
+    case 0: return false;
+    case VK_LBUTTON: return MouseButton(0);
+    case VK_RBUTTON: return MouseButton(1);
+    case VK_MBUTTON: return MouseButton(2);
+    case VK_XBUTTON1: return MouseButton(3);
+    case VK_XBUTTON2: return MouseButton(4);
+    default: break;
+    }
+    DWORD process = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &process);
+    return process == GetCurrentProcessId() && (GetAsyncKeyState(vk) & 0x8000) != 0;
 }
