@@ -39,7 +39,7 @@ Visual Studio 2022 (C++ x86, CMake, Ninja), then `tools\build.cmd --install`. De
 
 ## Credits
 
-- [ReHitman](https://github.com/ReGlacier/ReHitman) for the engine's reverse engineering, used with its authors' permission.
+- [ReHitman](https://github.com/ReGlacier/ReHitman) for the engine's reverse engineering.
 - [MinHook](https://github.com/TsudaKageyu/minhook), [Dear ImGui](https://github.com/ocornut/imgui), [nlohmann/json](https://github.com/nlohmann/json).
 
 Requiem is a fan project, not affiliated with IO Interactive. No game file is included or modified.

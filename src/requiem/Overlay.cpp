@@ -1171,7 +1171,7 @@ namespace
         }
 
         SectionTitle("Built with");
-        Row("ReHitman", "reverse-engineering reference, used with its authors' permission");
+        Row("ReHitman", "reverse-engineering reference");
         Row("MinHook", "function hooking (BSD 2-Clause)");
         Row("Dear ImGui", "this menu (MIT)");
         Row("nlohmann/json", "reading the release list (MIT)");
