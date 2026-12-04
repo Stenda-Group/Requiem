@@ -1,0 +1,266 @@
+#include "FreeCam.h"
+#include "Input.h"
+#include "Log.h"
+#include "Overlay.h"
+#include "Pattern.h"
+#include "Player.h"
+#include "Settings.h"
+
+#include <windows.h>
+#include <MinHook.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+
+namespace
+{
+    // ZHM3Camera (ReHitman's layout, checked against this build's code).
+    constexpr uint32_t CAMERA_GEOM = 0x24;      // ZBaseConRout::m_pBaseGeom: the camera geometry (ZGEOM)
+    constexpr uint32_t MAIN_CAMERA = 0x6978;    // ZHM3GameData::m_pMainCamera (ZHM3CameraClass)
+    constexpr uint32_t CAMERA_CONTROL = 0x1A8;  // ZHM3CameraClass::m_pCameraControl (ZHM3Camera)
+    // ZGEOM virtual SetRootTM(const float* mat, const float* pos), as the developers' free
+    // camera calls it at the end of ZBaseCamera's update.
+    constexpr uint32_t VT_SET_ROOT_TM = 0x9C;
+    // ZHM3Camera::ActivateCamera / DeactivateCamera (0x5DE600 / 0x5DE620): the sub-cameras
+    // (third person, first person, scope…) stop placing the camera. The developers' free
+    // camera deactivates it the same way, and activates it again when it ends.
+    constexpr uint32_t VT_ACTIVATE = 0xB0;
+    constexpr uint32_t VT_DEACTIVATE = 0xB4;
+    using FnVoid = void(__thiscall*)(void* self);
+
+    using FnFrameUpdate = void(__thiscall*)(void* self);
+    using FnGetRootTM = void(__thiscall*)(void* geom, float* mat, float* pos);
+    using FnSetRootTM = void(__thiscall*)(void* geom, const float* mat, const float* pos);
+
+    FnFrameUpdate o_FrameUpdate = nullptr;
+    FnGetRootTM g_getRootTM = nullptr; // ZGEOM::GetRootTM
+    bool g_available = false;
+
+    constexpr float DEGREES = 3.14159265f / 180.f;
+    constexpr float PITCH_LIMIT = 89.f * DEGREES;
+
+    struct Flight
+    {
+        bool flying = false;
+        void* camera = nullptr;
+        float pos[3]{};
+        float yaw = 0.f, pitch = 0.f;
+        LARGE_INTEGER last{};
+        bool logged = false;
+    } g_flight;
+
+    volatile LONG g_bring = 0;
+
+    bool KeyDown(int vk)
+    {
+        DWORD process = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &process);
+        return process == GetCurrentProcessId() && (GetAsyncKeyState(vk) & 0x8000) != 0;
+    }
+
+    float Determinant(const float m[9])
+    {
+        return m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) +
+               m[2] * (m[3] * m[7] - m[4] * m[6]);
+    }
+
+    // The camera's matrix from its two angles. Measured in game: the camera looks along
+    // row 0, row 1 is its up and row 2 its right (= up x forward, Y-up, left-handed).
+    void Matrix(float yaw, float pitch, float m[9])
+    {
+        const float f[3] = {std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch)};
+        const float r[3] = {std::cos(yaw), 0.f, -std::sin(yaw)};                 // world up x forward
+        const float u[3] = {f[1] * r[2] - f[2] * r[1], f[2] * r[0] - f[0] * r[2], f[0] * r[1] - f[1] * r[0]}; // forward x right
+        std::memcpy(m, f, sizeof(f));
+        std::memcpy(m + 3, u, sizeof(u));
+        std::memcpy(m + 6, r, sizeof(r));
+    }
+
+    // The ZHM3Camera that draws the game: the main camera's controller. Read under __try:
+    // between two levels the main camera may already be gone.
+    bool IsMain(void* camera)
+    {
+        __try
+        {
+            uint8_t* data = Player::GameData();
+            if (!data)
+                return false;
+            uint8_t* main = *reinterpret_cast<uint8_t**>(data + MAIN_CAMERA);
+            return main && *reinterpret_cast<void**>(main + CAMERA_CONTROL) == camera;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return false;
+        }
+    }
+
+    void Start(void* camera, void* geom)
+    {
+        float m[9], p[3];
+        g_getRootTM(geom, m, p);
+        std::memcpy(g_flight.pos, p, sizeof(p));
+        g_flight.yaw = std::atan2(m[0], m[2]);
+        g_flight.pitch = std::asin(std::clamp(m[1], -1.f, 1.f));
+        g_flight.camera = camera;
+        g_flight.flying = true;
+        reinterpret_cast<FnVoid>((*reinterpret_cast<void***>(camera))[VT_DEACTIVATE / 4])(camera);
+        QueryPerformanceCounter(&g_flight.last);
+        Input::SetLook(true);
+        if (!g_flight.logged)
+        {
+            g_flight.logged = true;
+            Log::Write("Free camera from (%.0f, %.0f, %.0f); rows (%.2f %.2f %.2f) (%.2f %.2f %.2f) (%.2f %.2f %.2f), "
+                       "det %.2f",
+                       p[0], p[1], p[2], m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], Determinant(m));
+        }
+        else
+            Log::Write("Free camera from (%.0f, %.0f, %.0f)", p[0], p[1], p[2]);
+    }
+
+    void Fly(void* camera)
+    {
+        void* geom = *reinterpret_cast<void**>(static_cast<uint8_t*>(camera) + CAMERA_GEOM);
+        if (!geom)
+            return;
+        if (!g_flight.flying || g_flight.camera != camera)
+            Start(camera, geom);
+
+        LARGE_INTEGER now, frequency;
+        QueryPerformanceCounter(&now);
+        QueryPerformanceFrequency(&frequency);
+        const float dt = std::clamp(static_cast<float>(now.QuadPart - g_flight.last.QuadPart) / frequency.QuadPart,
+                                    0.f, 0.1f);
+        g_flight.last = now;
+
+        Settings& s = Config::Get();
+        float dx = 0.f, dy = 0.f, wheel = 0.f;
+        Input::TakeLook(dx, dy, wheel);
+        const bool steer = !Overlay::IsOpen() && !Overlay::CapturingKey();
+        if (steer)
+        {
+            const float step = s.freeCamSensitivity * DEGREES;
+            g_flight.yaw += dx * step;
+            g_flight.pitch = std::clamp(g_flight.pitch - dy * step, -PITCH_LIMIT, PITCH_LIMIT);
+            if (wheel != 0.f)
+                s.freeCamSpeed = std::clamp(s.freeCamSpeed * std::pow(1.25f, wheel), 25.f, 20000.f);
+        }
+
+        float m[9];
+        Matrix(g_flight.yaw, g_flight.pitch, m);
+        if (steer)
+        {
+            float speed = s.freeCamSpeed * dt;
+            if (KeyDown(VK_SHIFT))
+                speed *= 4.f;
+            if (KeyDown(VK_MENU))
+                speed *= 0.25f;
+            const float f = (KeyDown('W') || KeyDown('Z') ? 1.f : 0.f) - (KeyDown('S') ? 1.f : 0.f);
+            const float r = (KeyDown('D') ? 1.f : 0.f) - (KeyDown('A') || KeyDown('Q') ? 1.f : 0.f);
+            const float u = (KeyDown(VK_SPACE) ? 1.f : 0.f) - (KeyDown('C') || KeyDown(VK_CONTROL) ? 1.f : 0.f);
+            for (int i = 0; i < 3; ++i)
+                g_flight.pos[i] += (m[i] * f + m[6 + i] * r) * speed;
+            g_flight.pos[1] += u * speed;
+        }
+        reinterpret_cast<FnSetRootTM>((*reinterpret_cast<void***>(geom))[VT_SET_ROOT_TM / 4])(geom, m,
+                                                                                            g_flight.pos);
+    }
+
+    // ZHM3Camera::FrameUpdate: the camera is placed by the game, then by the free camera.
+    void __fastcall h_FrameUpdate(void* self, void* /*edx*/)
+    {
+        o_FrameUpdate(self);
+        if (!Config::Get().freeCam || !g_getRootTM || !IsMain(self))
+            return;
+        __try
+        {
+            Fly(self);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            Config::Get().freeCam = false;
+            g_flight.flying = false;
+            Log::Write("Free camera: exception, turned off");
+        }
+    }
+
+    bool Hook(const uint8_t* target, void* detour, void** original, const char* name)
+    {
+        MH_STATUS s = MH_CreateHook(const_cast<uint8_t*>(target), detour, original);
+        if (s == MH_OK)
+            s = MH_EnableHook(const_cast<uint8_t*>(target));
+        Log::Write("Hook %-34s %s (%s)", name, s == MH_OK ? "installed" : "FAILED", MH_StatusToString(s));
+        return s == MH_OK;
+    }
+}
+
+bool FreeCam::Install()
+{
+    const Pattern::Region image = Pattern::GameImage();
+    // ZHM3Camera::FrameUpdate: push esi / mov esi, ecx / call ZBaseCamera::FrameUpdate /
+    // fld [esi+148h] (m_fExitTimer) / fcomp [-1.0]
+    const uint8_t* update = Pattern::Find(image, "56 8B F1 E8 ?? ?? ?? ?? D9 86 48 01 00 00 D8 1D",
+                                          "ZHM3Camera::FrameUpdate");
+    // In ZBaseCamera's free camera: lea ecx, [esp+20h] / push ecx / mov ecx, [esi+24h] /
+    // lea edx, [esp+30h] / push edx / call ZGEOM::GetRootTM
+    const uint8_t* get = Pattern::Find(image, "8D 4C 24 20 51 8B 4E 24 8D 54 24 30 52 E8", "ZGEOM::GetRootTM call");
+    if (!update || !get)
+        return false;
+    g_getRootTM = reinterpret_cast<FnGetRootTM>(const_cast<uint8_t*>(Pattern::RelativeTarget(get + 13)));
+    g_available = Hook(update, reinterpret_cast<void*>(&h_FrameUpdate), reinterpret_cast<void**>(&o_FrameUpdate),
+                       "ZHM3Camera::FrameUpdate");
+    return g_available;
+}
+
+bool FreeCam::Available()
+{
+    return g_available;
+}
+
+bool FreeCam::Active()
+{
+    return g_available && Config::Get().freeCam;
+}
+
+void FreeCam::Frame()
+{
+    Settings& s = Config::Get();
+    if (s.freeCam && (!g_available || !Player::InMission()))
+    {
+        s.freeCam = false;
+        Log::Write("Free camera off: %s", g_available ? "no mission" : "unavailable");
+    }
+    if (!s.freeCam && g_flight.flying)
+    {
+        g_flight.flying = false;
+        // The game's camera takes over again, if it is still the one of this mission.
+        bool restored = false;
+        if (Player::InMission() && IsMain(g_flight.camera))
+        {
+            __try
+            {
+                reinterpret_cast<FnVoid>((*reinterpret_cast<void***>(g_flight.camera))[VT_ACTIVATE / 4])(
+                    g_flight.camera);
+                restored = true;
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+            }
+        }
+        Log::Write("Free camera off%s", restored ? "" : " (the game's camera was not there any more)");
+    }
+    Input::SetLook(s.freeCam);
+
+    if (InterlockedExchange(&g_bring, 0) && g_flight.flying)
+    {
+        // His eyes where the camera is: the feet 1.6 m lower.
+        const float feet[3] = {g_flight.pos[0], g_flight.pos[1] - 160.f, g_flight.pos[2]};
+        if (Player::MoveHitman(feet))
+            Log::Write("47 brought to the camera (%.0f, %.0f, %.0f)", feet[0], feet[1], feet[2]);
+    }
+}
+
+void FreeCam::BringHitman()
+{
+    InterlockedExchange(&g_bring, 1);
+}

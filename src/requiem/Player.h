@@ -29,6 +29,11 @@ namespace Player
     // halfHeight: half of his bounding box's height (the position is the centre of his body).
     bool HitmanPlacement(float mat[9], float pos[3], float* halfHeight = nullptr);
 
+    unsigned char* GameData(); // ZHM3GameData, or nullptr before the first level
+
+    // Moves 47 so that his feet are at "feet", keeping his orientation (game thread).
+    bool MoveHitman(const float feet[3]);
+
     enum class Action { GiveAll, CompleteLevel, Teleport };
     void Request(Action action);
 

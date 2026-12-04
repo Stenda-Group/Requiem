@@ -60,6 +60,7 @@ namespace
         {L"Keys", L"give_all", "Give every weapon", &Settings::keyGiveAll},
         {L"Keys", L"noclip", "No clip", &Settings::keyNoclip},
         {L"Keys", L"hide_hud", "Hide the HUD", &Settings::keyHideHud},
+        {L"Keys", L"free_camera", "Free camera", &Settings::keyFreeCam},
     };
 }
 
@@ -93,6 +94,8 @@ void Config::Load(const std::wstring& folder)
     s.timeScale = ReadFloat(L"Player", L"time_scale", s.timeScale);
     s.slowMotion = ReadFloat(L"Player", L"slow_motion", s.slowMotion);
     s.noclipSpeed = ReadFloat(L"Player", L"noclip_speed", s.noclipSpeed);
+    s.freeCamSpeed = ReadFloat(L"Player", L"free_camera_speed", s.freeCamSpeed);
+    s.freeCamSensitivity = ReadFloat(L"Player", L"free_camera_sensitivity", s.freeCamSensitivity);
     for (const KeyBinding& b : BINDINGS)
         s.*b.key = ReadInt(b.section, b.name, s.*b.key);
     s.overlayKey = ReadInt(L"Overlay", L"key", s.overlayKey);
@@ -138,6 +141,10 @@ void Config::Save()
     WriteValue(L"Player", L"slow_motion", number);
     swprintf_s(number, L"%.0f", s.noclipSpeed);
     WriteValue(L"Player", L"noclip_speed", number);
+    swprintf_s(number, L"%.0f", s.freeCamSpeed);
+    WriteValue(L"Player", L"free_camera_speed", number);
+    swprintf_s(number, L"%.3f", s.freeCamSensitivity);
+    WriteValue(L"Player", L"free_camera_sensitivity", number);
     for (const KeyBinding& b : BINDINGS)
         WriteValue(b.section, b.name, std::to_wstring(s.*b.key));
     WriteValue(L"Overlay", L"key", std::to_wstring(s.overlayKey));

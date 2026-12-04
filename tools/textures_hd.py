@@ -16,6 +16,8 @@ binds in place of the game's texture from the next start.
   still tiles without a seam.
 - The colours stay the original's: Real-ESRGAN's detail is kept, its low frequencies
   (where it greys the game's tints) are replaced by those of the plain enlargement.
+- Fine grain (grass, gravel, plaster, detail maps) that Real-ESRGAN wiped as noise is
+  put back from the plain enlargement, measured texture by texture.
 - Normal maps (bluish pictures centred on 128, 128, 255) are renormalised after the
   upscale: Real-ESRGAN treats them as colours and shortens the vectors.
 - Mip levels are each computed from the full picture, and for cut-outs the alpha of
@@ -24,8 +26,11 @@ binds in place of the game's texture from the next start.
   as the averages fall under the threshold).
 - Output: DXT1 when the picture is opaque, DXT5 otherwise, with every mip level.
   The game is a 32-bit program: --max caps the size (1024 by default: the game has 2 GB of address space).
-- Textures too small to gain anything (--min, 32 px by default) and formats Pillow does
-  not read (A8, palettes) are skipped.
+- Textures too small to gain anything (--min, 32 px by default), thin ones (a side under
+  16 px: gradients and lookup tables, which are data) and formats Pillow does not read
+  (A8, palettes) are skipped.
+- Every Real-ESRGAN output is checked against its input: the program sometimes writes a
+  black picture without an error. A failed one is redone alone, then enlarged plainly.
 - A replacement already present is kept unless --force is given.
 
 The pictures belong to IO Interactive: neither the dump nor the replacements go into
@@ -145,6 +150,38 @@ def keep_colours(enlarged: Image.Image, original: Image.Image) -> Image.Image:
     return Image.fromarray(np.clip(base + detail + 0.5, 0, 255).astype(np.uint8), "RGB")
 
 
+def high_frequencies(image: Image.Image) -> float:
+    import numpy as np
+    from PIL import ImageFilter
+    a = np.asarray(image, dtype=np.float32)
+    return float(np.abs(a - np.asarray(image.filter(ImageFilter.GaussianBlur(1.0)), dtype=np.float32)).mean())
+
+
+def restore_grain(enlarged: Image.Image, original: Image.Image) -> Image.Image:
+    """The original's fine grain, put back where Real-ESRGAN wiped it.
+
+    The model takes fine grain for noise: grass, gravel, plaster, cloth and the detail
+    maps came out as flat paint (about one channel in seven). Brought back to the
+    source's size, the result is compared with the source; when it kept less than 70 %
+    of its high frequencies, those of the plain enlargement are added back, the more so
+    the more were lost."""
+    import numpy as np
+    from PIL import ImageFilter
+    original = original.convert(enlarged.mode)
+    before = high_frequencies(original)
+    if before < 1.5:
+        return enlarged
+    ratio = high_frequencies(enlarged.resize(original.size, Image.BOX)) / before
+    if ratio >= 0.7:
+        return enlarged
+    plain = original.resize(enlarged.size, Image.LANCZOS)
+    blur = ImageFilter.GaussianBlur(enlarged.width / original.width)
+    grain = np.asarray(plain, dtype=np.float32) - np.asarray(plain.filter(blur), dtype=np.float32)
+    weight = min(1.0, (0.85 - ratio) / 0.85 * 1.2)
+    result = np.asarray(enlarged, dtype=np.float32) + grain * weight
+    return Image.fromarray(np.clip(result + 0.5, 0, 255).astype(np.uint8), enlarged.mode)
+
+
 def margin_of(image: Image.Image) -> int:
     return max(4, min(32, min(image.size) // 8))
 
@@ -174,8 +211,28 @@ def esrgan(sources: list[Path], work: Path) -> dict[str, Image.Image]:
         wrap_pad(rgba.convert("RGB"), margin).save(inputs / (source.stem + ".png"))
         if has_alpha(rgba):
             wrap_pad(rgba.getchannel("A").convert("RGB"), margin).save(inputs / (source.stem + ".a.png"))
-    subprocess.run([str(ESRGAN), "-i", str(inputs), "-o", str(outputs), "-n", "realesrgan-x4plus", "-f", "png"],
-                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=ESRGAN.parent)
+    run_esrgan(inputs, outputs)
+    # Real-ESRGAN sometimes writes a black picture without any error (seen on a run of 2,500
+    # textures: the alpha of hundreds of them came out at 0 and the game drew noise). Each
+    # output is checked against its input; a failed one is redone alone, then given up
+    # (the caller falls back to a plain enlargement).
+    failed = [p for p in inputs.glob("*.png") if not valid(p, outputs / p.name)]
+    if failed:
+        retry_in, retry_out = work / "retry_in", work / "retry_out"
+        retry_in.mkdir()
+        retry_out.mkdir()
+        for picture in failed:
+            picture.replace(retry_in / picture.name)
+            (outputs / picture.name).unlink(missing_ok=True)
+            single = retry_in / "one"
+            single.mkdir(exist_ok=True)
+            (retry_in / picture.name).replace(single / picture.name)
+            run_esrgan(single, retry_out)
+            if valid(single / picture.name, retry_out / picture.name):
+                (retry_out / picture.name).replace(outputs / picture.name)
+            else:
+                print(f"    Real-ESRGAN failed on {picture.name}: plain enlargement")
+            (single / picture.name).unlink()
     result = {}
     for picture in outputs.glob("*.png"):
         stem = picture.stem
@@ -184,6 +241,22 @@ def esrgan(sources: list[Path], work: Path) -> dict[str, Image.Image]:
             box = (margin, margin, enlarged.width - margin, enlarged.height - margin)
             result[stem] = enlarged.convert("RGB").crop(box)
     return result
+
+
+def run_esrgan(inputs: Path, outputs: Path) -> None:
+    subprocess.run([str(ESRGAN), "-i", str(inputs), "-o", str(outputs), "-n", "realesrgan-x4plus", "-f", "png"],
+                   check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=ESRGAN.parent)
+
+
+def valid(source: Path, enlarged: Path) -> bool:
+    """The enlarged picture exists and, brought back to the source's size, looks like it."""
+    if not enlarged.exists():
+        return False
+    from PIL import ImageChops, ImageStat
+    with Image.open(source) as a, Image.open(enlarged) as b:
+        small = b.convert("RGB").resize(a.size, Image.BOX)
+        difference = ImageStat.Stat(ImageChops.difference(a.convert("RGB"), small)).mean
+    return max(difference) < 24
 
 
 def main() -> int:
@@ -213,7 +286,8 @@ def main() -> int:
         try:
             with Image.open(source) as image:
                 image.load()
-                if max(image.size) < args.min:
+                # Gradients and lookup tables (1 x 256 ramps…) are data, not pictures.
+                if max(image.size) < args.min or min(image.size) < 16:
                     skipped += 1
                     continue
         except Exception:
@@ -241,8 +315,11 @@ def main() -> int:
                 if args.tint:
                     colour = rgba.convert("RGB").resize(size, Image.LANCZOS)
                     colour = Image.blend(colour, Image.new("RGB", size, (255, 0, 0)), 0.45)
+                elif source.stem not in colours:
+                    colour = rgba.convert("RGB").resize(size, Image.LANCZOS)
                 else:
-                    colour = keep_colours(colours[source.stem], rgba).resize(size, Image.LANCZOS)
+                    colour = restore_grain(keep_colours(colours[source.stem], rgba), rgba.convert("RGB"))
+                    colour = colour.resize(size, Image.LANCZOS)
                     if is_normal_map(rgba):
                         colour = renormalise(colour)
                         normals += 1
@@ -252,7 +329,10 @@ def main() -> int:
                 if alpha:
                     enlarged = colours.get(source.stem + ".a")
                     if enlarged is not None:
-                        mask = enlarged.convert("L").resize(size, Image.LANCZOS)
+                        mask = enlarged.convert("L")
+                        if not cutout:
+                            mask = restore_grain(mask, rgba.getchannel("A"))
+                        mask = mask.resize(size, Image.LANCZOS)
                     else:
                         mask = rgba.getchannel("A").resize(size, Image.LANCZOS)
                     result.putalpha(mask)

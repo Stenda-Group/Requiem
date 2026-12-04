@@ -35,12 +35,15 @@ and an in-game menu, without touching a single game file.**
 - 🧱 **Anisotropic filtering × 16.** Floors, walls and roads stay sharp in the distance instead of blurring.
 - 🖼️ **HD textures.** Requiem can dump every texture the game draws and load a replacement for each, by a hash of
   its content. `tools\textures_hd.py` makes the replacements: Real-ESRGAN × 4 on colour *and* alpha, with the
-  original colours kept, seamless tiling, sharp cut-outs that do not thin out in the distance, full mip chains.
+  original colours kept, the fine grain (grass, gravel, plaster) that the model smooths away put back, seamless
+  tiling, sharp cut-outs that do not thin out in the distance, full mip chains.
 - 🔓 **Every mission from the list**, whatever the profile's progress — nothing is written to the profile.
 - 🕴️ **Player options** — god mode, invisibility, infinite ammo, no reloading, **no clip**, game speed and slow
   motion, every weapon, teleport where the camera looks, complete the mission — each on a key you choose.
 - 👥 **Actors** — everyone in the mission, listed with kind, state, health and distance: kill, knock out, bring
   to 47 or go to them.
+- 🎥 **Free camera** — the view leaves 47 and flies anywhere, through walls: mouse to look, keys to move, wheel
+  for the speed; 47 waits, and the teleport key puts him under the camera.
 - 📐 **Hor+ field of view.** The engine fixes the horizontal angle, so a wider screen crops the top and bottom of
   the image. Requiem keeps the original 4:3 vertical view and widens the sides instead.
 - 🎛️ **An in-game menu (F9), driven with the mouse.** A bar of tabs along the top of the screen, as in ZHMModSDK,
@@ -61,7 +64,7 @@ and an in-game menu, without touching a single game file.**
 | Tab | What it shows |
 |---|---|
 | **Overview** | Game build (and whether Requiem knows it), graphics card, resolution and aspect ratio, display mode, field of view, texture filtering, HD textures, interface size, frame rate with a frame-time graph |
-| **Player** | God mode, invisible, infinite ammo, no reloading, no clip and its speed, game speed and the slow-motion key, give every weapon, teleport where the camera looks, complete the mission |
+| **Player** | God mode, invisible, infinite ammo, no reloading, no clip and its speed, game speed and the slow-motion key, give every weapon, teleport where the camera looks, complete the mission, the free camera with its speed and mouse sensitivity |
 | **Actors** | Everyone in the mission (search, filter by kind, hide the dead), sorted by distance; for the one selected: kill, knock out, bring to 47, go to them |
 | **Display** | Resolution (the same list as the game's Options menu) with an *Apply* button, the Hor+ switch, anisotropic filtering, HD textures and their dump, and the size of the game's interface (applied at once) |
 | **Videos** | Skip every video, or a list of the ones to skip |
@@ -99,7 +102,9 @@ Everything is in `Requiem\requiem.ini`, written by the *Settings* tab; the log i
 | `[Player]` | `time_scale` | `1` | Game speed |
 | `[Player]` | `slow_motion` | `0.3` | Speed of the slow-motion key |
 | `[Player]` | `noclip_speed` | `400` | No clip speed (Shift: × 3); no clip itself is off at every start |
-| `[Keys]` | `god_mode` … `noclip` | numpad 1 to 7 | Shortcut keys of the player options; `0` for none |
+| `[Player]` | `free_camera_speed` | `500` | Free camera speed in cm/s (Shift: × 4, Alt: ÷ 4, the wheel changes it) |
+| `[Player]` | `free_camera_sensitivity` | `0.1` | Degrees per mouse count |
+| `[Keys]` | `god_mode` … `free_camera` | numpad 1 to 9 | Shortcut keys of the player options, the HUD and the free camera; `0` for none |
 | `[Display]` | `hor_plus` | `1` | Hor+ field of view on wide screens |
 | `[Display]` | `ui_scale` | `0` | Size of the game's interface; `0` follows the screen height (× 1 up to 1080p, × 2 in 4K), otherwise 0.5 to 4 |
 | `[Display]` | `native_resolution_set` | `0` | Set to `1` once the screen's resolution has been given to the game; back to `0` to do it again |
@@ -145,6 +150,9 @@ The resolution itself stays where the game keeps it: `Resolution` in `HitmanBloo
 - **Actors.** The constructor and the destructor of `ZHM3Actor` are hooked to keep the set of live actors; the menu
   reads each one (name, kind, state, health, position) and acts through its own virtual functions
   (`DieByForce`, `Knockout`, `MoveToMatPos`).
+- **Free camera.** `ZHM3Camera::FrameUpdate` is hooked. While it flies, the game's camera is deactivated (as the
+  developers' own free camera, still in the build but bound to no key, does) and Requiem places the camera
+  geometry itself with its virtual `SetRootTM`; DirectInput gives the game nothing and the mouse turns the view.
 
 ## Game build
 
@@ -161,7 +169,7 @@ not apply to the Steam build, which is why Requiem only works with byte patterns
    sharper shadows, draw distance and LOD, depth buffer exposed to ReShade.
 4. **Ray tracing (experimental)** — RTX Remix targets fixed-function DirectX 8/9 games and Blood Money uses
    shaders: to be tried, not promised.
-5. **Mod SDK** — player options ✅, actors ✅, configurable keys ✅; next: mods as DLLs with engine events (mission start, frame, kill, detection), on ReHitman's engine
+5. **Mod SDK** — player options ✅, actors ✅, free camera ✅, configurable keys ✅; next: mods as DLLs with engine events (mission start, frame, kill, detection), on ReHitman's engine
    types.
 
 ## Building

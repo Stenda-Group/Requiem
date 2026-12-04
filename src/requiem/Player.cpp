@@ -1,4 +1,5 @@
 #include "Player.h"
+#include "FreeCam.h"
 #include "Log.h"
 #include "Overlay.h"
 #include "Pattern.h"
@@ -61,7 +62,7 @@ namespace
 
     void Keys()
     {
-        static bool down[8] = {};
+        static bool down[9] = {};
         if (Overlay::CapturingKey())
             return;
         Settings& s = Config::Get();
@@ -73,8 +74,16 @@ namespace
             Toggle(s.infiniteAmmo, "Infinite ammo");
         if (Pressed(s.keyTeleport, down[3]))
         {
-            Player::Request(Player::Action::Teleport);
-            Overlay::Notify("Teleport");
+            if (FreeCam::Active())
+            {
+                FreeCam::BringHitman();
+                Overlay::Notify("47 brought to the camera");
+            }
+            else
+            {
+                Player::Request(Player::Action::Teleport);
+                Overlay::Notify("Teleport");
+            }
         }
         if (Pressed(s.keySlowMotion, down[4]))
         {
@@ -87,6 +96,13 @@ namespace
             Toggle(s.noclip, "No clip");
         if (Pressed(s.keyHideHud, down[7]))
             Toggle(s.hideHud, "HUD hidden");
+        if (Pressed(s.keyFreeCam, down[8]))
+        {
+            if (s.freeCam || Player::InMission())
+                Toggle(s.freeCam, "Free camera");
+            else
+                Overlay::Notify("Free camera: no mission loaded");
+        }
         if (Pressed(s.keyGiveAll, down[5]))
         {
             Player::Request(Player::Action::GiveAll);
@@ -164,7 +180,8 @@ namespace
     {
         const Settings& s = Config::Get();
         void* hitman = Hitman();
-        if (!s.noclip || !hitman || Overlay::IsOpen())
+        // The free camera takes the keys: 47 waits where he is.
+        if (!s.noclip || !hitman || Overlay::IsOpen() || s.freeCam)
         {
             if (!s.noclip || !hitman)
                 g_noclip.active = false;
@@ -320,6 +337,24 @@ bool Player::InMission()
 void* Player::HitmanObject()
 {
     return Hitman();
+}
+
+unsigned char* Player::GameData()
+{
+    return g.gameData ? *g.gameData : nullptr;
+}
+
+bool Player::MoveHitman(const float feet[3])
+{
+    void* hitman = Hitman();
+    if (!hitman)
+        return false;
+    float mat[9], centre[3], size[3];
+    Virtual<FnGetCenterSphere>(hitman, VT_GET_CENTER_SPHERE)(hitman, mat, centre, size);
+    Virtual<FnMoveToMatPos>(hitman, VT_MOVE_TO_MAT_POS)(hitman, mat, feet);
+    // No clip keeps its own position: it starts again from here.
+    g_noclip.active = false;
+    return true;
 }
 
 bool Player::HitmanPlacement(float mat[9], float pos[3], float* halfHeight)

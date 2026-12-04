@@ -11,6 +11,7 @@
 #include "Missions.h"
 #include "Player.h"
 #include "Actors.h"
+#include "FreeCam.h"
 #include "Log.h"
 #include "Render.h"
 #include "Settings.h"
@@ -100,6 +101,7 @@ extern "C" __declspec(dllexport) void __cdecl RequiemStart()
     Player::Install();
     Missions::Install();
     Actors::Install();
+    FreeCam::Install();
     Videos::Install();
 }
 

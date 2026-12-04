@@ -66,6 +66,7 @@ add_library(Requiem SHARED
     src/requiem/Missions.cpp
     src/requiem/Player.cpp
     src/requiem/Actors.cpp
+    src/requiem/FreeCam.cpp
     ${minhook_SOURCE_DIR}/src/buffer.c
     ${minhook_SOURCE_DIR}/src/hook.c
     ${minhook_SOURCE_DIR}/src/trampoline.c

@@ -205,7 +205,8 @@ namespace
             }
             else
             {
-                const float to[3] = {pos[0] - mat[0] * gap, pos[1] + half, pos[2] - mat[2] * gap};
+                // MoveToMatPos takes 47's feet, like the actor's position.
+                const float to[3] = {pos[0] - mat[0] * gap, pos[1], pos[2] - mat[2] * gap};
                 Virtual<FnMoveToMatPos>(hitman, VT_MOVE_TO_MAT_POS)(hitman, hMat, to);
                 Log::Write("47 moved next to %s (%.0f, %.0f, %.0f)", info.name, to[0], to[1], to[2]);
             }

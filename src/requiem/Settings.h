@@ -32,6 +32,9 @@ struct Settings
     bool noclip = false;           // fly through walls (never saved: off at every start)
     bool hideHud = false;          // the game's HUD hidden, for screenshots (never saved)
     float noclipSpeed = 400.f;     // units per second (Shift: three times faster)
+    bool freeCam = false;          // the free camera flies (never saved: off at every start)
+    float freeCamSpeed = 500.f;    // centimetres per second (Shift: x 4, Alt: / 4, wheel: changes it)
+    float freeCamSensitivity = 0.1f; // degrees per mouse count
 
     // [Keys] (Windows virtual-key codes, 0 = none)
     int keyGodMode = 0x61;         // numeric keypad 1
@@ -42,6 +45,7 @@ struct Settings
     int keyGiveAll = 0x66;         // 6
     int keyNoclip = 0x67;          // 7
     int keyHideHud = 0x68;         // 8
+    int keyFreeCam = 0x69;         // 9
 
     // [Videos]
     std::string skipVideos;        // names without extension, comma-separated ("*": all of them)

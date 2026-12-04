@@ -33,6 +33,14 @@ namespace
     std::unordered_map<IDirectInputDevice8A*, Kind> g_kinds;
     Input::Mouse g_mouse;
     bool g_mouseSeen = false;
+    volatile bool g_look = false;
+    float g_lookX = 0.f, g_lookY = 0.f, g_lookWheel = 0.f;
+
+    // The game's input goes to Requiem: the menu, or the free camera.
+    bool Taken()
+    {
+        return Overlay::IsOpen() || g_look;
+    }
 
     Kind KindOf(IDirectInputDevice8A* device)
     {
@@ -89,8 +97,17 @@ namespace
                     g_mouse.buttons[i] = (state->rgbButtons[i] & 0x80) != 0;
                 std::memset(data, 0, size);
             }
+            else if (g_look)
+            {
+                const auto* state = static_cast<const DIMOUSESTATE*>(data);
+                std::lock_guard<std::mutex> guard(g_lock);
+                g_lookX += static_cast<float>(state->lX);
+                g_lookY += static_cast<float>(state->lY);
+                g_lookWheel += state->lZ / static_cast<float>(WHEEL_DELTA);
+                std::memset(data, 0, size);
+            }
         }
-        else if (kind == Kind::Keyboard && Overlay::IsOpen())
+        else if (kind == Kind::Keyboard && Taken())
             std::memset(data, 0, size);
         return result;
     }
@@ -104,9 +121,26 @@ namespace
         const Kind kind = KindOf(device);
         if (kind == Kind::Mouse)
             g_mouseSeen = true;
-        if ((kind != Kind::Mouse && kind != Kind::Keyboard) || !Overlay::IsOpen())
+        if ((kind != Kind::Mouse && kind != Kind::Keyboard) || !Taken())
             return result;
-        if (kind == Kind::Mouse && items && !(flags & DIGDD_PEEK))
+        const bool menu = Overlay::IsOpen();
+        if (kind == Kind::Mouse && items && !(flags & DIGDD_PEEK) && !menu)
+        {
+            std::lock_guard<std::mutex> guard(g_lock);
+            for (DWORD i = 0; i < *count; ++i)
+            {
+                const auto& item = *reinterpret_cast<const DIDEVICEOBJECTDATA*>(
+                    reinterpret_cast<const uint8_t*>(items) + i * objectSize);
+                const LONG value = static_cast<LONG>(item.dwData);
+                if (item.dwOfs == DIMOFS_X)
+                    g_lookX += static_cast<float>(value);
+                else if (item.dwOfs == DIMOFS_Y)
+                    g_lookY += static_cast<float>(value);
+                else if (item.dwOfs == DIMOFS_Z)
+                    g_lookWheel += value / static_cast<float>(WHEEL_DELTA);
+            }
+        }
+        if (kind == Kind::Mouse && items && !(flags & DIGDD_PEEK) && menu)
         {
             std::lock_guard<std::mutex> guard(g_lock);
             for (DWORD i = 0; i < *count; ++i)
@@ -126,7 +160,7 @@ namespace
                 }
             }
         }
-        // The game gets nothing while the menu is open.
+        // The game gets nothing while the menu is open or the free camera flies.
         *count = 0;
         return result == DI_BUFFEROVERFLOW ? DI_OK : result;
     }
@@ -191,4 +225,22 @@ void Input::PlaceMouse(float x, float y)
     for (bool& button : g_mouse.buttons)
         button = false;
     g_mouse.wheel = 0.f;
+}
+
+void Input::SetLook(bool on)
+{
+    if (on == g_look)
+        return;
+    std::lock_guard<std::mutex> guard(g_lock);
+    g_look = on;
+    g_lookX = g_lookY = g_lookWheel = 0.f;
+}
+
+void Input::TakeLook(float& dx, float& dy, float& wheel)
+{
+    std::lock_guard<std::mutex> guard(g_lock);
+    dx = g_lookX;
+    dy = g_lookY;
+    wheel = g_lookWheel;
+    g_lookX = g_lookY = g_lookWheel = 0.f;
 }

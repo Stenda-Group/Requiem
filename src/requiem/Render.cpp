@@ -2,6 +2,7 @@
 #include "Textures.h"
 #include "Player.h"
 #include "Actors.h"
+#include "FreeCam.h"
 #include "Display.h"
 #include "Log.h"
 #include "Overlay.h"
@@ -158,6 +159,7 @@ namespace
                 g_state.height = pp.BackBufferHeight;
             }
             Player::Frame();
+            FreeCam::Frame();
             Actors::Frame();
             Display::BeforeFrame(engine);
             IDirect3DSurface9* backBuffer = nullptr;

@@ -1,0 +1,31 @@
+// A free camera: the view leaves 47 and flies anywhere, through walls.
+//
+// The game's camera controller, ZHM3Camera, places the camera geometry once per frame in
+// its FrameUpdate (the base ZBaseCamera then the active sub-camera: third person, first
+// person, scope…). Requiem hooks that function and, while the free camera is on, places the
+// camera geometry itself, through the geometry's virtual SetRootTM, after deactivating the
+// game's camera so that its sub-cameras stop moving it — what the developers' free camera
+// (still in the release build, but bound to no key) does too.
+//
+// While flying, the game receives neither keyboard nor mouse (Input): 47 stands still,
+// the mouse turns the camera, the keys move it.
+//
+//  - W/Z, S, A/Q, D: forward, back, left, right; Space / C: up, down;
+//  - Shift: four times faster, Alt: four times slower; mouse wheel: speed;
+//  - the teleport key puts 47 where the camera is.
+#pragma once
+
+namespace FreeCam
+{
+    bool Install();
+
+    bool Available();
+    bool Active();
+
+    // Called by the Flip hook (game thread): keys, and the end of the free camera when the
+    // mission ends.
+    void Frame();
+
+    // Puts 47 under the camera (next frame).
+    void BringHitman();
+}

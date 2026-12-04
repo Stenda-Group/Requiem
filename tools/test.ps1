@@ -11,7 +11,7 @@ param(
     [switch]$Fullscreen,
     [switch]$Menu,
     [string]$Resolution,   # "3440x1440": replaces Resolution in HitmanBloodMoney.ini
-    [string]$Keys,         # "8:DOWN 0.4:SPACE 1:CLICK@290,290 …": seconds to wait, then a key or a click
+    [string]$Keys,         # "8:DOWN 0.4:SPACE 1:CLICK@290,290 1:MOVE@300,0 …": seconds to wait, then a key, a click or a relative mouse move
                            # (coordinates in the game image); F12 takes the screenshot
     [string]$Scene,        # "M00\M00_main.gms": starts straight on this scene
     [string]$Set,          # "Display.ui_scale=2 Display.ui_probe=1": other requiem.ini values for the test
@@ -68,6 +68,15 @@ public static void Click(System.IntPtr window, int x, int y) {
     mouse_event(0x0002, 0, 0, 0, System.UIntPtr.Zero);
     System.Threading.Thread.Sleep(80);
     mouse_event(0x0004, 0, 0, 0, System.UIntPtr.Zero);
+}
+// A relative mouse move (what DirectInput reads), in steps of 10 counts.
+public static void Move(int dx, int dy) {
+    while (dx != 0 || dy != 0) {
+        int sx = System.Math.Max(-10, System.Math.Min(10, dx)), sy = System.Math.Max(-10, System.Math.Min(10, dy));
+        mouse_event(0x0001, sx, sy, 0, System.UIntPtr.Zero);
+        dx -= sx; dy -= sy;
+        System.Threading.Thread.Sleep(10);
+    }
 }
 // DirectInput reads the scan code: both are sent.
 public static void Key(byte vk) { Hold(vk, 60); }
@@ -140,6 +149,7 @@ try {
                 Start-Sleep -Milliseconds 150
             }
             if ($name -match '^CLICK@(\d+),(\d+)$') { [Requiem.Input]::Click($window, [int]$Matches[1], [int]$Matches[2]) }
+            elseif ($name -match '^MOVE@(-?\d+),(-?\d+)$') { [Requiem.Input]::Move([int]$Matches[1], [int]$Matches[2]) }
             elseif ($name -match '^(\w+)\*([\d.]+)$') { [Requiem.Input]::Hold([byte]$codes[$Matches[1].ToUpper()], [int]([double]$Matches[2] * 1000)) }
             else { [Requiem.Input]::Key([byte]$codes[$name.ToUpper()]) }
         }
