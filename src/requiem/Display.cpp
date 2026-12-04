@@ -8,6 +8,7 @@
 
 #include <MinHook.h>
 #include <windows.h>
+#include <intrin.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -51,6 +52,18 @@ namespace
     using FnChangeResolution = void(__fastcall*)(void* engine, void* edx, const Entry* entry);
     FnProjection o_Projection = nullptr;
     FnChangeResolution g_ChangeResolution = nullptr;
+    FnChangeResolution o_ChangeResolution = nullptr;
+    bool g_changingForRequiem = false;
+
+    // Who asks for a new resolution: the game's own Options menu lays its pages out again
+    // afterwards, which Requiem's change from the profile screen does not do yet. The log
+    // names the caller, to find that step.
+    void __fastcall h_ChangeResolution(void* engine, void* edx, const Entry* entry)
+    {
+        if (!g_changingForRequiem)
+            Log::Write("ChangeResolution asked by the game from %p", _ReturnAddress());
+        o_ChangeResolution(engine, edx, entry);
+    }
 
     std::mutex g_lock;
     std::vector<Display::Mode> g_modes;   // offered list, sorted
@@ -338,6 +351,17 @@ bool Display::Install()
         "53 56 8B 35 ?? ?? ?? ?? 8B 96 84 00 00 00 57 8B 7C 24 10 8B 07 32 DB 3B D0 74 0A 89 86 94 00 00 00",
         "ZRenderWintel::ChangeResolution")));
     all &= g_ChangeResolution != nullptr;
+    if (g_ChangeResolution)
+    {
+        MH_STATUS s = MH_CreateHook(reinterpret_cast<void*>(g_ChangeResolution), reinterpret_cast<void*>(&h_ChangeResolution),
+                                    reinterpret_cast<void**>(&o_ChangeResolution));
+        if (s == MH_OK)
+            s = MH_EnableHook(reinterpret_cast<void*>(g_ChangeResolution));
+        if (s != MH_OK)
+            o_ChangeResolution = g_ChangeResolution = nullptr; // nothing to call through
+        Log::Write("Hook %-34s %s (%s)", "ChangeResolution", s == MH_OK ? "installed" : "FAILED", MH_StatusToString(s));
+        all &= s == MH_OK;
+    }
 
     // The "1920x1080 - ( 16:9 )" text of the Resolution option (0x6952B0).
     if (const uint8_t* labels = Pattern::Find(image,
@@ -490,9 +514,9 @@ void Display::AfterFrame(void* engine)
     if (!entry)
         return;
     Log::Write("Resolution requested by Requiem: %ux%u", mode.width, mode.height);
-    changing = true;
-    g_ChangeResolution(engine, nullptr, entry);
-    changing = false;
+    changing = g_changingForRequiem = true;
+    o_ChangeResolution(engine, nullptr, entry);
+    changing = g_changingForRequiem = false;
     SaveToGameIni(mode);
     Log::Write("Resolution changed: %ux%u", mode.width, mode.height);
 }
