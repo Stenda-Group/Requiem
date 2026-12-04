@@ -55,6 +55,10 @@ struct Settings
     float instinctMuffle = 0.8f;   // how muffled the game's sound gets, 0 (not at all) to 1
     bool instinctEnforcers = true; // a white dot over those who can see through 47's disguise
 
+    // [Sound] (applied by the launcher, which puts DSOAL and OpenAL Soft next to the game)
+    bool spatialSound = true;      // 3D sound and EAX, as on the sound cards of 2006
+    std::string hrtf = "auto";     // headphones: auto (when Windows reports headphones), on, off
+
     // [Update]
     bool checkUpdates = true;      // read the latest GitHub release at start-up
 

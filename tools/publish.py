@@ -76,6 +76,10 @@ def build_archive(version):
         "Requiem/licences/MinHook.txt": deps / "minhook-src" / "LICENSE.txt",
         "Requiem/licences/DearImGui.txt": deps / "imgui-src" / "LICENSE.txt",
         "Requiem/licences/nlohmann-json.txt": deps / "json-src" / "LICENSE.MIT",
+        "Requiem/audio/dsound.dll": BUILD / "audio" / "dsound.dll",
+        "Requiem/audio/dsoal-aldrv.dll": BUILD / "audio" / "dsoal-aldrv.dll",
+        "Requiem/licences/DSOAL.txt": BUILD / "audio" / "DSOAL.txt",
+        "Requiem/licences/OpenAL-Soft.txt": BUILD / "audio" / "OpenAL-Soft.txt",
     }
     for src in files.values():
         if not src.exists():

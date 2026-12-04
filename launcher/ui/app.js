@@ -642,6 +642,10 @@ const SCHEMA = [
     ['Textures.video_budget_mb', 'segments', 'budget', '2048', [['1024', '1 GB'], ['2048', '2 GB'], ['3072', '3 GB'], ['4096', '4 GB']]],
     ['Textures.dump', 'toggle', 'dump', '0'],
   ]],
+  ['sound', [
+    ['Sound.spatial', 'toggle', 'spatial', '1'],
+    ['Sound.hrtf', 'segments', 'hrtf', 'auto', [['auto', '@settings.auto'], ['on', '@settings.on'], ['off', '@settings.off']]],
+  ]],
   ['controller', [
     ['Gamepad.enabled', 'toggle', 'pad', '1'],
     ['Gamepad.look_speed_percent', 'range', 'look', '100', [25, 300, 5, '%']],

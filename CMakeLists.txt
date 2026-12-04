@@ -126,9 +126,46 @@ set_source_files_properties(
 # A mod needs nothing but sdk/RequiemMod.h: see sdk/example/ExampleMod.c.
 add_library(ExampleMod SHARED sdk/example/ExampleMod.c)
 
+# ---------------------------------------------------------------- 3D sound
+# The game asks DirectSound for hardware 3D and EAX 3.0, which Windows has not had since
+# Vista. DSOAL (kcat, LGPL 2.1) is a dsound.dll that answers those calls through OpenAL Soft
+# (kcat, LGPL 2.1), EAX included, with HRTF for headphones. Both are built here from their
+# official sources (pinned by hash) and installed into Requiem/audio; the launcher copies them
+# next to the game when "3D sound" is on, OpenAL Soft as dsoal-aldrv.dll, the name DSOAL loads.
+include(ExternalProject)
+set(AUDIO_OUT "${CMAKE_BINARY_DIR}/audio")
+set(AUDIO_ARGS
+    -G Ninja -DCMAKE_BUILD_TYPE=Release
+    "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}" "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+    -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_POLICY_DEFAULT_CMP0091=NEW)
+ExternalProject_Add(openal_soft
+    URL https://github.com/kcat/openal-soft/archive/refs/tags/1.25.2.tar.gz
+    URL_HASH SHA256=fb27e5839aa11f0e5b9d33756965291fad5d6909ab928ea1f796f4a1a6877894
+    CMAKE_ARGS ${AUDIO_ARGS} -DLIBTYPE=SHARED -DFORCE_STATIC_VCRT=ON -DALSOFT_EAX=ON
+        -DALSOFT_UTILS=OFF -DALSOFT_EXAMPLES=OFF -DALSOFT_TESTS=OFF -DALSOFT_INSTALL=OFF
+        -DALSOFT_UPDATE_BUILD_VERSION=OFF -DALSOFT_ENABLE_MODULES=OFF
+    BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> -j 4
+    INSTALL_COMMAND ${CMAKE_COMMAND} -E make_directory "${AUDIO_OUT}"
+        COMMAND ${CMAKE_COMMAND} -E copy <BINARY_DIR>/OpenAL32.dll "${AUDIO_OUT}/dsoal-aldrv.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy <SOURCE_DIR>/COPYING "${AUDIO_OUT}/OpenAL-Soft.txt"
+    BUILD_BYPRODUCTS "${AUDIO_OUT}/dsoal-aldrv.dll"
+    DOWNLOAD_EXTRACT_TIMESTAMP ON)
+ExternalProject_Add(dsoal
+    URL https://github.com/kcat/dsoal/archive/7ce0fbd4a2f40a8417af0a1e418b44e0c29c7bdf.tar.gz
+    URL_HASH SHA256=9ad4fab26fa1b84fdc831729c7ff4732e63861220cce1483d2da7c452ed01964
+    CMAKE_ARGS ${AUDIO_ARGS} -DDSOAL_UPDATE_BUILD_VERSION=OFF
+    BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> -j 4
+    INSTALL_COMMAND ${CMAKE_COMMAND} -E make_directory "${AUDIO_OUT}"
+        COMMAND ${CMAKE_COMMAND} -E copy <BINARY_DIR>/dsound.dll "${AUDIO_OUT}/dsound.dll"
+        COMMAND ${CMAKE_COMMAND} -E copy <SOURCE_DIR>/LICENSE "${AUDIO_OUT}/DSOAL.txt"
+    BUILD_BYPRODUCTS "${AUDIO_OUT}/dsound.dll"
+    DOWNLOAD_EXTRACT_TIMESTAMP ON)
+
 # ---------------------------------------------------------------- installation
 install(TARGETS Loader RUNTIME DESTINATION "${GAME_INSTALL_PATH}")
 install(TARGETS Requiem RUNTIME DESTINATION "${GAME_INSTALL_PATH}/Requiem")
 install(TARGETS ExampleMod RUNTIME DESTINATION "${GAME_INSTALL_PATH}/Requiem/mods")
+install(FILES "${AUDIO_OUT}/dsound.dll" "${AUDIO_OUT}/dsoal-aldrv.dll" DESTINATION "${GAME_INSTALL_PATH}/Requiem/audio")
+install(FILES "${AUDIO_OUT}/DSOAL.txt" "${AUDIO_OUT}/OpenAL-Soft.txt" DESTINATION "${GAME_INSTALL_PATH}/Requiem/licences")
 # the launcher, built by tools\build.cmd (dotnet), next to the game
 install(FILES "${CMAKE_BINARY_DIR}/launcher/Requiem.exe" DESTINATION "${GAME_INSTALL_PATH}" OPTIONAL)

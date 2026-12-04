@@ -30,6 +30,7 @@
 - 🏃 **High frame rates** — 47 no longer gets stuck in doorways above 60 fps, with no frame cap.
 - 🎮 **Xbox controller**, menus included.
 - 👁️ **Instinct** — hold the upper side button of the mouse (or a controller button, both can be changed): the world turns grey and muffled, and the people around 47 are outlined through the walls, moving live; targets in red, and a white dot over whoever can see through his disguise.
+- 🔊 **3D sound** — the room echoes (EAX) and sound placement the game had on the sound cards of 2006, lost since Windows Vista, back through [DSOAL](https://github.com/kcat/dsoal) and [OpenAL Soft](https://github.com/kcat/openal-soft), with HRTF on headphones.
 - 🚫 **Trespassing and suspicion**, as in the later games — shown over the health bar: trespassing, suspicious, spotted.
 - 💾 **Save whenever you like** — no more save limit on Normal and Expert; Professional keeps its rule (can be turned off).
 - 🚀 **A launcher** — install, update, settings and mods in one window, in five languages.
@@ -41,7 +42,7 @@
 1. Download the [latest release](../../releases/latest) and unzip it into the game folder.
 2. Start **`Requiem.exe`**, then **Play**.
 
-To uninstall, delete `Requiem.exe`, `nvCPL.dll` and the `Requiem` folder.
+To uninstall, delete `Requiem.exe`, `nvCPL.dll`, `dsound.dll`, `dsoal-aldrv.dll`, `alsoft.ini` and the `Requiem` folder.
 
 ## Build
 
@@ -51,6 +52,6 @@ Visual Studio 2022 (C++), the .NET SDK, then `tools\build.cmd --install`.
 
 [ReHitman](https://github.com/ReGlacier/ReHitman) for the engine's reverse engineering ·
 [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) · [MinHook](https://github.com/TsudaKageyu/minhook) · [Dear ImGui](https://github.com/ocornut/imgui) ·
-[nlohmann/json](https://github.com/nlohmann/json) · [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)
+[nlohmann/json](https://github.com/nlohmann/json) · [DSOAL](https://github.com/kcat/dsoal) and [OpenAL Soft](https://github.com/kcat/openal-soft) (LGPL 2.1, built unmodified from their sources) · [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)
 
 <sub>A fan project, not affiliated with IO Interactive.</sub>

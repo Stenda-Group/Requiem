@@ -33,6 +33,7 @@ namespace Requiem.Launcher
             "Videos.skip",
             "Game.run_in_background", "Game.unlock_missions", "Game.free_saves", "Game.trespass_hud", "Game.suspicion_hud",
             "Gamepad.enabled", "Gamepad.look_speed_percent", "Gamepad.invert_y",
+            "Sound.spatial", "Sound.hrtf",
             "Overlay.key", "Overlay.show_fps", "Overlay.scale",
             "Screenshot.key", "Update.check",
         };
@@ -47,6 +48,7 @@ namespace Requiem.Launcher
                     return await Releases.Latest();
                 case "install":
                     await Releases.Install((stage, value) => Progress("install", stage, value));
+                    Audio.Apply();
                     return Game.State();
                 case "hdCheck":
                     return await HdTextures.Check();
@@ -72,6 +74,7 @@ namespace Requiem.Launcher
                         throw new BridgeError("game_not_found");
                     if (Game.Running())
                         throw new BridgeError("game_running");
+                    Audio.Apply(); // a setting changed by hand, an update: the files follow
                     Shell.Open("steam://rungameid/" + Game.STEAM_APP);
                     return true;
                 case "pickFolder":
@@ -80,6 +83,8 @@ namespace Requiem.Launcher
                     return ReadSettings();
                 case "setSetting":
                     SetSetting(Text(args, "key"), Text(args, "value"));
+                    if (Text(args, "key").StartsWith("Sound."))
+                        Audio.Apply();
                     return true;
                 case "mods":
                     return Mods();

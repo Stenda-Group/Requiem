@@ -65,17 +65,16 @@ namespace
     FnGetBuffer o_GetBuffer = nullptr;
     FnReleaseBuffer o_ReleaseBuffer = nullptr;
 
-    // Whether "address" lies in DirectSound's own module.
+    // Whether "address" lies in the module that mixes DirectSound: Windows' dsound.dll, or,
+    // with the 3D sound on, OpenAL Soft (dsoal-aldrv.dll), which plays what DSOAL hands it.
     bool FromDirectSound(void* address)
     {
-        static HMODULE dsound = nullptr;
-        if (!dsound)
-            dsound = GetModuleHandleW(L"dsound.dll");
         HMODULE module = nullptr;
-        return dsound &&
-               GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                                  static_cast<LPCWSTR>(address), &module) &&
-               module == dsound;
+        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                static_cast<LPCWSTR>(address), &module))
+            return false;
+        const HMODULE openal = GetModuleHandleW(L"dsoal-aldrv.dll");
+        return module == (openal ? openal : GetModuleHandleW(L"dsound.dll"));
     }
 
     Format Read(const WAVEFORMATEX* f)
