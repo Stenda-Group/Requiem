@@ -84,6 +84,7 @@ add_library(Requiem SHARED
     src/requiem/FreeCam.cpp
     src/requiem/Mods.cpp
     src/requiem/Awareness.cpp
+    src/requiem/Developer.cpp
     src/requiem/Fxaa.cpp
     src/requiem/Detail.cpp
     src/requiem/Gamepad.cpp

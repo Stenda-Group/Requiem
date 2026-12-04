@@ -33,7 +33,7 @@
 - 🚫 **Trespassing and suspicion**, as in the later games — shown over the health bar: trespassing, suspicious, spotted.
 - 💾 **Save whenever you like** — no more save limit on Normal and Expert; Professional keeps its rule (can be turned off).
 - 🚀 **A launcher** — install, update, settings and mods in one window, in five languages.
-- 🎛️ **An in-game menu** — player options, free camera, every mission unlocked.
+- 🎛️ **An in-game menu** — player options, free camera, every mission unlocked, places remembered per mission, and a Developer tab with the engine's wireframe view.
 - 🔌 **Mods** as plain DLLs, with a [one-header SDK](sdk/RequiemMod.h).
 
 ## Install

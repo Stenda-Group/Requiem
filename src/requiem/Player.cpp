@@ -1,5 +1,6 @@
 #include "Player.h"
 #include "FreeCam.h"
+#include "Game.h"
 #include "Log.h"
 #include "Overlay.h"
 #include "Pattern.h"
@@ -11,6 +12,7 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <string_view>
 
 namespace
@@ -36,11 +38,14 @@ namespace
     bool g_available = false;
     volatile LONG g_pending = 0; // bit per Action
 
-    // Remembered places, for the Hitman they were taken with.
+    // Remembered places, kept per scene in Requiem\places.ini as the engine's own debug menu
+    // kept its locations: loaded when a Hitman appears, written at every change.
     std::mutex g_placesLock;
     std::vector<Player::Place> g_places;
     void* g_placesOwner = nullptr;
+    std::string g_placesScene;
     int g_placesCount = 0;
+    uint32_t g_sceneNameSlot = 0; // ZEngineData::GetSceneName, its offset in the table
     int g_goToPlace = -1;
     bool g_applyTime = true;
     // What Requiem last wrote, so that turning an option off gives the value back once
@@ -275,6 +280,81 @@ namespace
         return sys && g.engineDataOffset ? *reinterpret_cast<uint8_t**>(sys + g.engineDataOffset) : nullptr;
     }
 
+    std::string PlacesFile()
+    {
+        const std::wstring file = Game::RequiemFolder() + L"\\places.ini";
+        const int size = WideCharToMultiByte(CP_ACP, 0, file.c_str(), -1, nullptr, 0, nullptr, nullptr);
+        std::string path(size > 1 ? size - 1 : 0, '\0');
+        if (size > 1)
+            WideCharToMultiByte(CP_ACP, 0, file.c_str(), -1, path.data(), size, nullptr, nullptr);
+        return path;
+    }
+
+    // The scene's places into the file (lock held).
+    void SavePlaces()
+    {
+        if (g_placesScene.empty())
+            return;
+        const std::string file = PlacesFile();
+        WritePrivateProfileStringA(g_placesScene.c_str(), nullptr, nullptr, file.c_str()); // the old list goes
+        for (size_t i = 0; i < g_places.size(); ++i)
+        {
+            char key[16], value[96];
+            sprintf_s(key, "place%zu", i + 1);
+            sprintf_s(value, "%.1f|%.1f|%.1f|%s", g_places[i].feet[0], g_places[i].feet[1], g_places[i].feet[2],
+                      g_places[i].name);
+            WritePrivateProfileStringA(g_placesScene.c_str(), key, value, file.c_str());
+        }
+        char count[16];
+        sprintf_s(count, "%d", g_placesCount);
+        WritePrivateProfileStringA(g_placesScene.c_str(), "named", count, file.c_str());
+    }
+
+    // The scene's places from the file (lock held).
+    void LoadPlaces()
+    {
+        g_places.clear();
+        g_placesCount = 0;
+        if (g_placesScene.empty())
+            return;
+        const std::string file = PlacesFile();
+        for (int i = 1; i <= 64; ++i)
+        {
+            char key[16], value[128] = {};
+            sprintf_s(key, "place%d", i);
+            GetPrivateProfileStringA(g_placesScene.c_str(), key, "", value, sizeof(value), file.c_str());
+            Player::Place place{};
+            int used = 0;
+            if (sscanf_s(value, "%f|%f|%f|%n", &place.feet[0], &place.feet[1], &place.feet[2], &used) != 3 || !used)
+                continue;
+            if (!std::isfinite(place.feet[0]) || !std::isfinite(place.feet[1]) || !std::isfinite(place.feet[2]))
+                continue;
+            strncpy_s(place.name, value + used, _TRUNCATE);
+            g_places.push_back(place);
+        }
+        g_placesCount = std::max(int(g_places.size()),
+                                 int(GetPrivateProfileIntA(g_placesScene.c_str(), "named", 0, file.c_str())));
+        Log::Write("Places of %s: %zu", g_placesScene.c_str(), g_places.size());
+    }
+
+    // ZEngineData::GetSceneName, copied out (no C++ object here: __try).
+    bool CopySceneName(uint8_t* engine, char* copy, size_t size)
+    {
+        using FnName = const char*(__thiscall*)(void*);
+        __try
+        {
+            void* const* table = *reinterpret_cast<void* const* const*>(engine);
+            const char* name = reinterpret_cast<FnName>(table[g_sceneNameSlot / 4])(engine);
+            for (size_t i = 0; name && i + 1 < size && name[i]; ++i)
+                copy[i] = name[i];
+            return copy[0] != 0;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return false;
+        }
+    }
+
     // Writes "on" while the option is set; gives the value back once when it is cleared.
     template <typename T>
     void Keep(T* where, bool on, bool& wrote, T value)
@@ -327,6 +407,21 @@ bool Player::Install()
                static_cast<void*>(g.godMode), static_cast<void*>(g.invisible), static_cast<void*>(g.infClip),
                reinterpret_cast<void*>(g.giveAll), reinterpret_cast<void*>(g.completeLevel),
                reinterpret_cast<void*>(g.beamHere));
+    // The scene's name: the code that looks for "*Hideout*" in it asks the engine data first
+    // (call [edx+GetSceneName] / mov edx, "*Hideout*").
+    static constexpr uint8_t HIDEOUT[] = {'*', 'H', 'i', 'd', 'e', 'o', 'u', 't', '*', 0};
+    if (const uint8_t* text = Pattern::FindBytes(image, HIDEOUT))
+    {
+        const uint32_t address = uint32_t(uintptr_t(text));
+        const uint8_t load[] = {0xBA, uint8_t(address), uint8_t(address >> 8), uint8_t(address >> 16),
+                                uint8_t(address >> 24)};
+        const uint8_t* mov = Pattern::FindBytes(image, load);
+        if (mov && mov - image.start >= 3 && mov[-3] == 0xFF && mov[-2] == 0x52 && mov[-1] % 4 == 0)
+            g_sceneNameSlot = mov[-1];
+    }
+    if (!g_sceneNameSlot)
+        Log::Write("Player: no scene name: remembered places are kept for the mission only");
+
     g_available = g.godMode && g.invisible;
     return g_available;
 }
@@ -435,11 +530,11 @@ void Player::Frame()
 
     {
         std::lock_guard lock(g_placesLock);
-        if (g_placesOwner && g_placesOwner != HitmanObject())
+        if (g_placesOwner != HitmanObject())
         {
-            g_places.clear();
-            g_placesOwner = nullptr;
-            g_placesCount = 0;
+            g_placesOwner = HitmanObject();
+            g_placesScene = g_placesOwner ? Player::SceneName() : std::string();
+            LoadPlaces();
         }
         if (g_goToPlace >= 0)
         {
@@ -474,10 +569,31 @@ void Player::Frame()
     }
 }
 
+unsigned char* Player::SystemInterface()
+{
+    return SysInterface();
+}
+
+std::string Player::SceneName()
+{
+    uint8_t* engine = EngineData();
+    if (!engine || !g_sceneNameSlot)
+        return {};
+    char copy[260] = {};
+    if (!CopySceneName(engine, copy, sizeof(copy)))
+        return {};
+    // "...\Scenes\M01\M01_main.gms" -> "M01\M01_main.gms": the same on every PC.
+    std::string scene = copy, lower = copy;
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return char(tolower(c)); });
+    if (const size_t at = lower.rfind("scenes\\"); at != std::string::npos)
+        scene = scene.substr(at + 7);
+    return scene;
+}
+
 std::vector<Player::Place> Player::Places()
 {
     std::lock_guard lock(g_placesLock);
-    if (g_placesOwner && g_placesOwner != HitmanObject())
+    if (g_placesOwner != HitmanObject())
         return {};
     return g_places;
 }
@@ -489,17 +605,14 @@ bool Player::RememberPlace()
         return false;
     std::lock_guard lock(g_placesLock);
     if (g_placesOwner != HitmanObject())
-    {
-        g_places.clear();
-        g_placesCount = 0;
-        g_placesOwner = HitmanObject();
-    }
+        return false; // the next frame loads the scene's places first
     Place place{};
     sprintf_s(place.name, "Place %d", ++g_placesCount);
     place.feet[0] = centre[0];
     place.feet[1] = centre[1] - half;
     place.feet[2] = centre[2];
     g_places.push_back(place);
+    SavePlaces();
     Log::Write("%s remembered (%.0f, %.0f, %.0f)", place.name, place.feet[0], place.feet[1], place.feet[2]);
     return true;
 }
@@ -514,5 +627,8 @@ void Player::ForgetPlace(int index)
 {
     std::lock_guard lock(g_placesLock);
     if (index >= 0 && index < int(g_places.size()))
+    {
         g_places.erase(g_places.begin() + index);
+        SavePlaces();
+    }
 }

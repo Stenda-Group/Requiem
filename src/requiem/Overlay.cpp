@@ -11,6 +11,7 @@
 #include "Player.h"
 #include "Actors.h"
 #include "Awareness.h"
+#include "Developer.h"
 #include "Fxaa.h"
 #include "Gamepad.h"
 #include "Update.h"
@@ -69,8 +70,8 @@ namespace
     float g_frameTimes[HISTORY] = {};
     int g_frameIndex = 0;
 
-    enum Tab { TAB_OVERVIEW, TAB_PLAYER, TAB_ACTORS, TAB_DISPLAY, TAB_VIDEOS, TAB_SETTINGS, TAB_CONSOLE, TAB_ABOUT, TAB_COUNT };
-    constexpr const char* TAB_NAMES[TAB_COUNT] = {"Overview", "Player", "Actors", "Display", "Videos", "Settings", "Console", "About"};
+    enum Tab { TAB_OVERVIEW, TAB_PLAYER, TAB_ACTORS, TAB_DISPLAY, TAB_VIDEOS, TAB_SETTINGS, TAB_DEVELOPER, TAB_CONSOLE, TAB_ABOUT, TAB_COUNT };
+    constexpr const char* TAB_NAMES[TAB_COUNT] = {"Overview", "Player", "Actors", "Display", "Videos", "Settings", "Developer", "Console", "About"};
     constexpr const char* TAB_DESCRIPTIONS[TAB_COUNT] = {
         "The game, the renderer and how fast it runs.",
         "47 himself: god mode, invisibility, ammo, time, teleport.",
@@ -78,6 +79,7 @@ namespace
         "Resolution and field of view for modern screens.",
         "Cutscenes and intro videos.",
         "Requiem's own preferences.",
+        "What the engine's own debug menu switched, where the released game still has it.",
         "What Requiem has been doing, live.",
         "Requiem, its sources and its credits.",
     };
@@ -776,7 +778,7 @@ namespace
                     Player::ForgetPlace(i);
                 ImGui::PopID();
             }
-            Note("47 goes back there in one click. Kept until the mission ends.");
+            Note("47 goes back there in one click. Kept for each mission, from one game to the next.");
         }
 
         SectionTitle("Free camera");
@@ -1181,6 +1183,20 @@ namespace
         }
     }
 
+    void TabDeveloper()
+    {
+        SectionTitle("Rendering");
+        if (Developer::WireframeAvailable())
+        {
+            bool wireframe = Developer::Wireframe();
+            if (ImGui::Checkbox("Wireframe", &wireframe))
+                Developer::SetWireframe(wireframe);
+            Note("The engine's own wireframe mode: every triangle's edges. Off at every start.");
+        }
+        else
+            Note("The engine's wireframe mode was not found in this build of the game.");
+    }
+
     void TabConsole()
     {
         const std::vector<std::string> lines = Log::Recent();
@@ -1443,6 +1459,7 @@ namespace
         case TAB_DISPLAY: TabDisplay(); break;
         case TAB_VIDEOS: TabVideos(); break;
         case TAB_SETTINGS: TabSettings(); break;
+        case TAB_DEVELOPER: TabDeveloper(); break;
         case TAB_CONSOLE: TabConsole(); break;
         case TAB_ABOUT: TabAbout(); break;
         default: break;

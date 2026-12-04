@@ -15,6 +15,7 @@
 //    start of the next frame.
 #pragma once
 
+#include <string>
 #include <vector>
 
 namespace Player
@@ -32,6 +33,7 @@ namespace Player
     bool HitmanPlacement(float mat[9], float pos[3], float* halfHeight = nullptr);
 
     unsigned char* GameData(); // ZHM3GameData, or nullptr before the first level
+    unsigned char* SystemInterface(); // g_pSysInterface, or nullptr before the engine is up
 
     // Moves 47 so that his feet are at "feet", keeping his orientation (game thread).
     bool MoveHitman(const float feet[3]);
@@ -42,7 +44,10 @@ namespace Player
     // Applies the time scale of the settings (1 = normal) on the next frame.
     void ApplyTimeScale();
 
-    // Places remembered in the current mission (forgotten when it ends): where 47's feet were.
+    // The scene loaded, from the game's Scenes folder ("M01\M01_main.gms"); empty if unknown.
+    std::string SceneName();
+
+    // Places remembered in a scene (kept in Requiem\places.ini, per scene): where 47's feet were.
     struct Place
     {
         char name[32];

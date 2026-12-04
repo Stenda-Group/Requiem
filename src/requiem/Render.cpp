@@ -3,6 +3,7 @@
 #include "Player.h"
 #include "Actors.h"
 #include "Awareness.h"
+#include "Developer.h"
 #include "Mods.h"
 #include "FreeCam.h"
 #include "Fxaa.h"
@@ -174,6 +175,7 @@ namespace
             FreeCam::Frame();
             Actors::Frame();
             Awareness::Frame();
+            Developer::Frame();
             Mods::Frame();
             Display::BeforeFrame(engine);
             Detail::Frame(engine);
