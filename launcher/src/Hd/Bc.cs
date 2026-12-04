@@ -4,7 +4,7 @@ using System.Threading.Tasks;
 namespace Requiem.Launcher.Hd
 {
     // Block compression: decoding the game's DXT1/DXT3, and encoding the replacements as DXT1
-    // (opaque) or DXT5 (with alpha). The encoder is tools/textures_hd.py's: each 4 x 4 block's
+    // (opaque) or DXT5 (with alpha). The encoder, first written in Python: each 4 x 4 block's
     // colours are fitted along their principal axis, then the two end colours are refined by
     // least squares on the chosen indices (cluster fit) - about 2 dB better than Pillow's, at the
     // same size and the same cost in game.

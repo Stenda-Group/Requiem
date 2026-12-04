@@ -117,7 +117,7 @@ namespace Requiem.Launcher.Hd
         }
 
         // Mean absolute difference between the picture and its blur at sigma 1: how much fine
-        // detail there is (tools/textures_hd.py: high_frequencies).
+        // detail there is.
         public float HighFrequencies()
         {
             Picture blurred = Blur(1f);

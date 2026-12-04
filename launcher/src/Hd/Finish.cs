@@ -59,8 +59,19 @@ namespace Requiem.Launcher.Hd
         }
     }
 
-    // A texture's replacement, from its picture and what Real-ESRGAN made of it.
-    // tools/textures_hd.py did the same; the comments there say why each step exists.
+    // A texture's replacement, from its picture and what Real-ESRGAN made of it. Why each step:
+    //  - most of the game's textures repeat (walls, floors, cloth): the picture is padded with its
+    //    own opposite edges before the upscale and cropped after, so it still tiles without a seam;
+    //  - the colours stay the original's: Real-ESRGAN's detail is kept, its low frequencies (where
+    //    it greys the game's tints) are replaced by those of the plain enlargement;
+    //  - fine grain (grass, gravel, plaster, skin, cloth) that Real-ESRGAN wiped as noise is put
+    //    back from the plain enlargement, measured region by region;
+    //  - normal maps are renormalised: Real-ESRGAN treats them as colours and shortens the vectors;
+    //  - every mip level is computed from the full picture, and for cut-outs the alpha of each
+    //    level is rescaled to keep the coverage of the first: without it foliage and fences thin
+    //    out and vanish in the distance (the alpha test keeps fewer pixels as averages fall);
+    //  - every Real-ESRGAN output is checked against its input: the program sometimes writes a
+    //    black picture without an error.
     internal static class Finish
     {
         public const int ALPHA_TEST = 128; // the game's alpha-test reference (D3DRS_ALPHAREF)

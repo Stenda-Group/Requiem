@@ -681,11 +681,11 @@ namespace
                       t.available);
             Pill(text, RED_SOFT);
         }
-        Note("Pictures from Requiem\\textures\\replace (made by tools\\textures_hd.py) in place of the "
+        Note("Pictures from Requiem\\textures\\replace (made by the launcher) in place of the "
              "game's own, up to 2048 px. They live in video memory only, within [Textures] "
              "video_budget_mb, and take nothing from the game's 2 GB. Applies at once.");
         ImGui::Checkbox("Dump the textures the game uses", &settings.dumpTextures);
-        Note("Writes each texture once to Requiem\\textures\\dump, for tools\\textures_hd.py. "
+        Note("Writes each texture once to Requiem\\textures\\dump, to inspect them. "
              "Takes effect the next time the game starts.");
 
         SectionTitle("Game interface");
