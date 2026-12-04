@@ -15,6 +15,7 @@
 #include "Update.h"
 #include "FreeCam.h"
 #include "Mods.h"
+#include "BrandLogo.h"
 
 #include <imgui.h>
 #include <imgui_impl_dx9.h>
@@ -50,6 +51,8 @@ namespace
     ImFont* g_fontTitle = nullptr;
     ImFont* g_fontBrand = nullptr;
     ImFont* g_fontMono = nullptr;
+
+    IDirect3DTexture9* g_logo = nullptr; // the emblem (BrandLogo.h); managed: survives a Reset
 
     float g_openAnim = 0.f;  // 0 closed, 1 open
     float g_tabAnim = 1.f;   // 0 right after a tab change, 1 settled
@@ -298,6 +301,27 @@ namespace
 
         ImGui_ImplWin32_Init(g_window);
         ImGui_ImplDX9_Init(device);
+        if (SUCCEEDED(device->CreateTexture(BrandLogo::SIZE, BrandLogo::SIZE, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED,
+                                            &g_logo, nullptr)))
+        {
+            D3DLOCKED_RECT locked{};
+            if (SUCCEEDED(g_logo->LockRect(0, &locked, nullptr, 0)))
+            {
+                for (int y = 0; y < BrandLogo::SIZE; ++y)
+                {
+                    const unsigned char* from = BrandLogo::RGBA + y * BrandLogo::SIZE * 4;
+                    unsigned char* to = static_cast<unsigned char*>(locked.pBits) + y * locked.Pitch;
+                    for (int x = 0; x < BrandLogo::SIZE; ++x, from += 4, to += 4)
+                    {
+                        to[0] = from[2]; // A8R8G8B8 is B, G, R, A in memory
+                        to[1] = from[1];
+                        to[2] = from[0];
+                        to[3] = from[3];
+                    }
+                }
+                g_logo->UnlockRect(0);
+            }
+        }
         g_gameProc = reinterpret_cast<WNDPROC>(
             SetWindowLongPtrW(g_window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&WindowProc)));
         g_ready = true;
@@ -1209,15 +1233,15 @@ namespace
         dl->AddRectFilled(ImVec2(origin.x, origin.y + height - line), ImVec2(origin.x + width, origin.y + height),
                           Color(RED));
 
-        // Brand: a red diamond and the name.
-        float x = origin.x + em * 1.1f;
-        const float r = em * 0.45f;
-        dl->AddQuadFilled(ImVec2(x + r, mid - r), ImVec2(x + 2.f * r, mid), ImVec2(x + r, mid + r), ImVec2(x, mid),
-                          Color(RED));
-        const float hole = r * 0.42f;
-        dl->AddQuadFilled(ImVec2(x + r, mid - hole), ImVec2(x + r + hole, mid), ImVec2(x + r, mid + hole),
-                          ImVec2(x + r - hole, mid), Color(BAR));
-        x += 2.f * r + em * 0.6f;
+        // Brand: the emblem (reticle, barcode R, red tie) and the name.
+        float x = origin.x + em * 0.9f;
+        const float mark = std::min(height - line - em * 0.3f, em * 1.9f);
+        if (g_logo)
+        {
+            dl->AddImage(reinterpret_cast<ImTextureID>(g_logo), ImVec2(x, mid - mark * 0.5f),
+                         ImVec2(x + mark, mid + mark * 0.5f));
+            x += mark + em * 0.5f;
+        }
         ImGui::PushFont(g_fontBrand);
         ImGui::SetCursorScreenPos(ImVec2(x, mid - g_fontBrand->FontSize * 0.5f));
         ImGui::TextUnformatted("REQUIEM");
