@@ -1,0 +1,27 @@
+// Version resource of Requiem.dll: the launcher reads it to tell which version is installed.
+// REQUIEM_VERSION ("0.1.0") and REQUIEM_VERSION_COMMAS (0,1,0,0) come from CMakeLists.txt.
+#include <winver.h>
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION REQUIEM_VERSION_COMMAS
+PRODUCTVERSION REQUIEM_VERSION_COMMAS
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_DLL
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Stenda Group"
+            VALUE "FileDescription", "Requiem - remaster and mod SDK for Hitman: Blood Money"
+            VALUE "FileVersion", REQUIEM_VERSION
+            VALUE "ProductName", "Requiem"
+            VALUE "ProductVersion", REQUIEM_VERSION
+            VALUE "LegalCopyright", "Fan project, not affiliated with IO Interactive"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

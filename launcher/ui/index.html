@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Requiem</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="field" aria-hidden="true"></canvas>
+  <div id="glow" aria-hidden="true"></div>
+  <div id="grain" aria-hidden="true"></div>
+
+  <!-- The opening: the reticle locks on, the R is drawn, the name appears. -->
+  <div id="intro" aria-hidden="true">
+    <svg id="intro-emblem" class="emblem" viewBox="0 0 512 512"></svg>
+    <svg id="intro-word" class="wordmark"></svg>
+    <div id="intro-line"></div>
+    <div id="intro-sub">REMASTER · MOD SDK</div>
+  </div>
+
+  <div id="app">
+    <header id="titlebar">
+      <div class="drag"></div>
+      <div class="crumbs"><span class="dot"></span><span id="crumb"></span></div>
+      <button class="win" data-cmd="minimize" data-i18n-title="win.minimize"><svg viewBox="0 0 12 12"><rect x="2" y="5.5" width="8" height="1.2"/></svg></button>
+      <button class="win close" data-cmd="close" data-i18n-title="win.close"><svg viewBox="0 0 12 12"><path d="M2.6 2l7.4 7.4-.6.6L2 2.6zM9.4 2l.6.6L2.6 10 2 9.4z"/></svg></button>
+    </header>
+
+    <aside id="rail">
+      <div class="brand">
+        <svg class="emblem small" viewBox="0 0 512 512"></svg>
+        <div>
+          <svg class="wordmark small"></svg>
+          <div class="tag">Hitman: Blood Money</div>
+        </div>
+      </div>
+      <nav>
+        <a href="#home" data-page="home"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 1v5M12 18v5M1 12h5M18 12h5"/></svg><span data-i18n="nav.home"></span></a>
+        <a href="#settings" data-page="settings"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg><span data-i18n="nav.settings"></span></a>
+        <a href="#textures" data-page="textures"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 15l5-5 5 5 3-3 5 5"/><circle cx="16" cy="8" r="1.6"/></svg><span data-i18n="nav.textures"></span></a>
+        <a href="#mods" data-page="mods"><svg viewBox="0 0 24 24"><path d="M9 3h6v4h4v6h-4v4H9v-4H5V7h4z"/></svg><span data-i18n="nav.mods"></span></a>
+        <a href="#news" data-page="news"><svg viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z"/><path d="M8 10h8M8 14h8M8 18h5"/></svg><span data-i18n="nav.news"></span></a>
+        <i id="nav-mark"></i>
+      </nav>
+      <div class="rail-foot">
+        <div id="languages" data-i18n-title="lang.title"></div>
+        <div id="foot-status"><span class="led"></span><span data-i18n="foot.looking"></span></div>
+        <div class="muted" id="foot-version"></div>
+      </div>
+    </aside>
+
+    <main id="pages">
+      <!-- ============================================================ overview -->
+      <section class="page" id="page-home">
+        <div class="hero">
+          <div class="kicker"><span class="bar"></span><span data-i18n="home.kicker"></span></div>
+          <h1><svg class="wordmark big"></svg></h1>
+          <p class="lede" data-i18n="home.lede"></p>
+          <div class="actions">
+            <button id="play" class="play-btn" disabled>
+              <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
+              <span class="sweep"></span>
+              <span class="label"><svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg><b data-i18n="home.play"></b></span>
+              <span class="hint" id="play-hint"></span>
+            </button>
+            <div class="primary-box">
+              <button id="primary" class="ghost hidden"></button>
+              <label id="with-pack" class="check hidden"><input type="checkbox" checked><i></i><span></span></label>
+            </div>
+          </div>
+          <div id="install-progress" class="progress hidden">
+            <div class="progress-head"><span class="stage"></span><span class="value">0 %</span></div>
+            <div class="track"><div class="fill"></div></div>
+          </div>
+        </div>
+
+        <div class="cards">
+          <article class="card" id="card-game">
+            <header><span class="num">01</span><span data-i18n="card.game"></span></header>
+            <div class="big-line" id="game-build">—</div>
+            <div class="sub" id="game-folder">—</div>
+            <div class="chips" id="game-chips"></div>
+            <footer><button class="link" data-folder="game" data-i18n="card.openFolder"></button><button class="link" id="choose-folder" data-i18n="card.change"></button></footer>
+          </article>
+          <article class="card" id="card-requiem">
+            <header><span class="num">02</span><span data-i18n="card.requiem"></span></header>
+            <div class="big-line" id="rq-version">—</div>
+            <div class="sub" id="rq-latest" data-i18n="rq.reading"></div>
+            <div class="chips" id="rq-chips"></div>
+            <footer><button class="link" data-folder="requiem" data-i18n="card.openFolder"></button><button class="link" data-folder="screenshots" data-i18n="card.screenshots"></button></footer>
+          </article>
+          <article class="card" id="card-arsenal">
+            <header><span class="num">03</span><span data-i18n="card.arsenal"></span></header>
+            <div class="stats">
+              <div><b id="stat-textures">0</b><span data-i18n="stat.textures"></span></div>
+              <div><b id="stat-mods">0</b><span data-i18n="stat.mods"></span></div>
+            </div>
+            <footer><a class="link" href="#textures" data-i18n="card.textures"></a><a class="link" href="#mods" data-i18n="card.mods"></a></footer>
+          </article>
+        </div>
+      </section>
+
+      <!-- ============================================================ settings -->
+      <section class="page" id="page-settings">
+        <div class="page-head">
+          <div class="kicker"><span class="bar"></span>Requiem\requiem.ini</div>
+          <h2 data-i18n="settings.title"></h2>
+          <p class="lede small" data-i18n="settings.lede"></p>
+        </div>
+        <div id="settings-lock" class="notice hidden" data-i18n="settings.locked"></div>
+        <div id="settings"></div>
+      </section>
+
+      <!-- ============================================================ textures -->
+      <section class="page" id="page-textures">
+        <div class="page-head">
+          <div class="kicker"><span class="bar"></span>Requiem\textures\replace</div>
+          <h2 data-i18n="tex.title"></h2>
+          <p class="lede small" data-i18n="tex.lede"></p>
+        </div>
+        <div class="tex-grid">
+          <article class="card" id="card-pack">
+            <header><span class="num">A</span><span data-i18n="tex.pack"></span></header>
+            <div class="big-line" id="pack-name" data-i18n="tex.reading"></div>
+            <div class="sub" id="pack-size"></div>
+            <div class="chips" id="pack-chips"></div>
+            <div id="pack-progress" class="progress hidden">
+              <div class="progress-head"><span class="stage"></span><span class="value">0 %</span></div>
+              <div class="track"><div class="fill"></div></div>
+            </div>
+            <footer><button class="ghost accent hidden" id="pack-go"></button><button class="ghost hidden" id="pack-cancel" data-i18n="tex.cancel"></button></footer>
+          </article>
+          <article class="card">
+            <header><span class="num">B</span><span data-i18n="tex.inPlace"></span></header>
+            <div class="stats">
+              <div><b id="tex-count">0</b><span data-i18n="stat.replacements"></span></div>
+            </div>
+            <footer><button class="link" data-folder="textures" data-i18n="card.openFolder"></button></footer>
+          </article>
+          <article class="card soon">
+            <header><span class="num">C</span><span data-i18n="tex.make"></span></header>
+            <p class="sub" data-i18n="tex.makeHelp"></p>
+            <div class="chips"><span class="chip amber" data-i18n="chip.soon"></span></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- ============================================================ mods -->
+      <section class="page" id="page-mods">
+        <div class="page-head">
+          <div class="kicker"><span class="bar"></span>Requiem\mods</div>
+          <h2 data-i18n="mods.title"></h2>
+          <p class="lede small" data-i18n="mods.lede"></p>
+        </div>
+        <div id="mods-list" class="list"></div>
+        <div class="row-actions"><button class="ghost" data-folder="mods" data-i18n="mods.open"></button><button class="ghost" data-url="https://github.com/Stenda-Group/Requiem/blob/main/sdk/RequiemMod.h" data-i18n="mods.sdk"></button></div>
+      </section>
+
+      <!-- ============================================================ news -->
+      <section class="page" id="page-news">
+        <div class="page-head">
+          <div class="kicker"><span class="bar"></span>GitHub</div>
+          <h2 id="news-title" data-i18n="news.title"></h2>
+          <p class="lede small" id="news-date"></p>
+        </div>
+        <article id="news" class="notes"></article>
+        <div class="row-actions"><button class="ghost" id="news-page" data-i18n="news.open"></button></div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toasts"></div>
+  <script src="i18n.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

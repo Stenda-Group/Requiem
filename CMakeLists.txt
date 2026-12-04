@@ -25,7 +25,10 @@ string(STRIP "${REQUIEM_VERSION}" REQUIEM_VERSION)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/VERSION")
 
 add_compile_definitions(WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS REQUIEM_VERSION="${REQUIEM_VERSION}")
-add_compile_options(/utf-8 /permissive- /W3)
+add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/utf-8;/permissive-;/W3>")
+# Numeric form for the version resources ("0.1.0" -> 0,1,0,0), read by the launcher.
+string(REPLACE "." "," REQUIEM_VERSION_COMMAS "${REQUIEM_VERSION}")
+set(REQUIEM_VERSION_COMMAS "${REQUIEM_VERSION_COMMAS},0")
 
 include(FetchContent)
 set(FETCHCONTENT_QUIET ON)
@@ -58,6 +61,7 @@ set_target_properties(Loader PROPERTIES OUTPUT_NAME "nvCPL")
 # ---------------------------------------------------------------- Requiem.dll
 add_library(Requiem SHARED
     src/requiem/Requiem.cpp
+    src/requiem/Requiem.rc
     src/requiem/Log.cpp
     src/requiem/Settings.cpp
     src/requiem/Game.cpp
@@ -98,6 +102,7 @@ target_include_directories(Requiem PRIVATE
     ${json_SOURCE_DIR}/include
 )
 target_link_libraries(Requiem PRIVATE d3d9 dxguid user32 gdi32 winhttp bcrypt shell32)
+set_source_files_properties(src/requiem/Requiem.rc PROPERTIES COMPILE_DEFINITIONS "REQUIEM_VERSION_COMMAS=${REQUIEM_VERSION_COMMAS}")
 target_link_options(Requiem PRIVATE /MAP)
 # Third-party sources keep their own warnings.
 set_source_files_properties(
@@ -113,3 +118,5 @@ add_library(ExampleMod SHARED sdk/example/ExampleMod.c)
 install(TARGETS Loader RUNTIME DESTINATION "${GAME_INSTALL_PATH}")
 install(TARGETS Requiem RUNTIME DESTINATION "${GAME_INSTALL_PATH}/Requiem")
 install(TARGETS ExampleMod RUNTIME DESTINATION "${GAME_INSTALL_PATH}/Requiem/mods")
+# the launcher, built by tools\build.cmd (dotnet), next to the game
+install(FILES "${CMAKE_BINARY_DIR}/launcher/Requiem.exe" DESTINATION "${GAME_INSTALL_PATH}" OPTIONAL)

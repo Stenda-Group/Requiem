@@ -5,14 +5,14 @@
 - the version comes from VERSION (0.2.0 -> tag v0.2.0); the commit must already be pushed;
 - the release carries three files:
     Requiem.dll and nvCPL.dll, on their own: what the in-game update downloads;
-    requiem-v0.2.0.zip, the game folder layout, for a first install by hand
-    (nvCPL.dll, Requiem/Requiem.dll, Requiem/mods/ExampleMod.dll, the SDK header,
-    the third-party licences);
+    requiem-v0.2.0.zip, the game folder layout, for a first install by hand and for the
+    launcher's installs and updates (Requiem.exe, nvCPL.dll, Requiem/Requiem.dll,
+    Requiem/mods/ExampleMod.dll, the SDK header, the third-party licences);
 - the SHA-256 of each is appended to the notes, where the in-game update reads it:
   a file whose checksum does not match is never installed;
-- only the three most recent releases are kept: older ones are deleted with their tags.
+- only the three most recent releases are kept: older ones are deleted with their tags
+  (never the HD texture packs, "textures-<n>": tools/publish_textures.py).
 
-No texture ever goes into a release: the game's pictures belong to IO Interactive.
 The GitHub token comes from `git credential fill`; it is never printed.
 Build first (tools\\build.cmd).
 """
@@ -68,6 +68,7 @@ def build_archive(version):
     out = dist / f"requiem-v{version}.zip"
     deps = BUILD / "_deps"
     files = {
+        "Requiem.exe": BUILD / "launcher" / "Requiem.exe",
         "nvCPL.dll": BUILD / "nvCPL.dll",
         "Requiem/Requiem.dll": BUILD / "Requiem.dll",
         "Requiem/mods/ExampleMod.dll": BUILD / "ExampleMod.dll",
@@ -127,7 +128,8 @@ def main():
 
     # Keep the three most recent releases.
     code, releases = api("GET", f"/repos/{OWNER}/{REPO}/releases?per_page=100")
-    releases = sorted(releases, key=lambda r: r["created_at"], reverse=True)
+    releases = sorted((r for r in releases if not r["tag_name"].startswith("textures-")),
+                      key=lambda r: r["created_at"], reverse=True)
     for old in releases[KEEP:]:
         api("DELETE", f"/repos/{OWNER}/{REPO}/releases/{old['id']}")
         api("DELETE", f"/repos/{OWNER}/{REPO}/git/refs/tags/{old['tag_name']}")

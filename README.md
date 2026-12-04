@@ -23,23 +23,24 @@
 - 🎮 **Xbox controller** support, menus included.
 - 🎛️ **In-game menu (F9)** — player options, actors, free camera, every mission unlocked, configurable keys.
 - 🔌 **Mods as DLLs** through one plain C header, [`sdk/RequiemMod.h`](sdk/RequiemMod.h).
+- 🚀 **Launcher** (`Requiem.exe`) — install, update, settings, mods and HD textures, in five languages.
 - 🔄 **Updates itself** from the GitHub releases.
 
 ## Installing
 
 1. Download `requiem-v….zip` from the [latest release](../../releases/latest).
 2. Unzip it into the game folder (`nvCPL.dll` next to `HitmanBloodMoney.exe`).
-3. Start the game from Steam and press **F9**.
+3. Start **`Requiem.exe`**: it finds the game, downloads the HD textures and starts it. In the game, press **F9**.
 
-To uninstall, delete `nvCPL.dll` and the `Requiem` folder.
+To uninstall, delete `Requiem.exe`, `nvCPL.dll` and the `Requiem` folder.
 
 ## Building
 
-Visual Studio 2022 (C++ x86, CMake, Ninja), then `tools\build.cmd --install`. Dependencies are fetched by CMake.
+Visual Studio 2022 (C++ x86, CMake, Ninja) and the .NET SDK, then `tools\build.cmd --install`. Dependencies are fetched by CMake and NuGet.
 
 ## Credits
 
 - [ReHitman](https://github.com/ReGlacier/ReHitman) for the engine's reverse engineering.
-- [MinHook](https://github.com/TsudaKageyu/minhook), [Dear ImGui](https://github.com/ocornut/imgui), [nlohmann/json](https://github.com/nlohmann/json).
+- [MinHook](https://github.com/TsudaKageyu/minhook), [Dear ImGui](https://github.com/ocornut/imgui), [nlohmann/json](https://github.com/nlohmann/json), [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/).
 
 Requiem is a fan project, not affiliated with IO Interactive. No game file is included or modified.
