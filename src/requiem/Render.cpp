@@ -8,6 +8,7 @@
 #include "Mods.h"
 #include "FreeCam.h"
 #include "Fxaa.h"
+#include "Post.h"
 #include "Detail.h"
 #include "Gamepad.h"
 #include "Instinct.h"
@@ -252,6 +253,7 @@ namespace
         if (parameters)
             LogParameters("Reset requested", *parameters);
         Fxaa::BeforeReset();
+        Post::BeforeReset();
         Instinct::BeforeReset();
         Textures::BeforeReset(device);
         const HRESULT hr = o_Reset(device, parameters);
@@ -346,6 +348,8 @@ namespace
     {
         if (w == SHADOW_MAP && h == SHADOW_MAP && format == D3DFMT_D16)
             w = h = ShadowSize();
+        else if (Post::CreateSceneDepth(device, w, h, format, ms, out))
+            return D3D_OK;
         return o_CreateDepthStencil(device, w, h, format, ms, q, discard, out, shared);
     }
 
@@ -377,6 +381,7 @@ namespace
     HRESULT STDMETHODCALLTYPE h_StretchRect(IDirect3DDevice9* device, IDirect3DSurface9* src, const RECT* sr,
                                             IDirect3DSurface9* dst, const RECT* dr, D3DTEXTUREFILTERTYPE filter)
     {
+        Post::BeforeCopy(device, src, g_state.frames, {o_SetTexture, o_SetSamplerState, o_StretchRect});
         Fxaa::BeforeCopy(device, src, g_state.frames, {o_SetTexture, o_SetSamplerState, o_StretchRect});
         Instinct::BeforeCopy(device, src, g_state.frames, {o_SetTexture, o_SetSamplerState, o_StretchRect});
         return o_StretchRect(device, src, sr, dst, dr, filter);

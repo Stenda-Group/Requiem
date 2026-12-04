@@ -24,6 +24,11 @@ struct Settings
     float detailDistance = 2.f;    // the engine's level-of-detail distances multiplied by this (1 to 4)
     int shadowResolution = 1024;   // the engine's shadow maps, 256 originally: 256, 512, 1024 or 2048
     bool antialiasing = true;      // FXAA on the scene, before the game's interface is drawn
+    bool ambientOcclusion = true;  // SSAO on the scene: corners and contacts darkened (Post)
+    int aoStrength = 100;          // its strength, percent (0..200)
+    bool colourGrading = true;     // softer light and colours on the scene (Post)
+    int gradingStrength = 100;     // their strength, percent (0..200)
+    std::string postTest;          // automated tests only: "ao" shows the occlusion alone (never saved)
     int anisotropy = 16;           // anisotropic filtering level (0 or 1 = the game's own filtering)
 
     // [Textures]

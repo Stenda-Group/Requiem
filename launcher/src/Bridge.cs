@@ -27,7 +27,7 @@ namespace Requiem.Launcher
         private static readonly HashSet<string> SETTINGS = new HashSet<string>
         {
             "Display.borderless", "Display.hor_plus", "Display.ui_scale",
-            "Graphics.anisotropy", "Graphics.antialiasing", "Graphics.shadow_resolution",
+            "Graphics.anisotropy", "Graphics.antialiasing", "Graphics.ambient_occlusion", "Graphics.colour_grading", "Graphics.shadow_resolution",
             "Graphics.detail_distance_percent",
             "Textures.replace", "Textures.dump", "Textures.video_budget_mb",
             "Videos.skip",
@@ -67,6 +67,17 @@ namespace Requiem.Launcher
                         if (language.Length != 2 || !language.All(char.IsLetter))
                             throw new BridgeError("invalid_value");
                         Prefs.Set("Launcher", "language", language);
+                        return true;
+                    }
+                case "shownLanguage":
+                    {
+                        // The language the launcher shows when none was chosen: the game's
+                        // texts (Requiem's HUD) follow it.
+                        string language = Text(args, "language");
+                        if (language.Length != 2 || !language.All(char.IsLetter))
+                            throw new BridgeError("invalid_value");
+                        if (Prefs.Get("Launcher", "shown_language") != language)
+                            Prefs.Set("Launcher", "shown_language", language);
                         return true;
                     }
                 case "play":

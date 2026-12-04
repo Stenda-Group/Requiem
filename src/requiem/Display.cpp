@@ -75,6 +75,8 @@ namespace
     Display::Mode g_request;
     // The world view's projection scales (1 / tan of the half angles), as last drawn.
     float g_projection[2] = {};
+    // Its depth terms (z' = z * m10 + m14, w' = z): what turns a depth buffer value back into a distance.
+    float g_depthTerms[2] = {};
 
     uint32_t AspectIndex(uint32_t width, uint32_t height)
     {
@@ -131,7 +133,7 @@ namespace
         if (!Config::Get().horPlus || Display::HorPlusFactor() <= 1.001f)
         {
             if (!firstPerson)
-                g_projection[0] = m[0], g_projection[1] = m[5];
+                g_projection[0] = m[0], g_projection[1] = m[5], g_depthTerms[0] = m[10], g_depthTerms[1] = m[14];
             return;
         }
         const float k = Display::HorPlusFactor();
@@ -156,7 +158,7 @@ namespace
         m[0] /= k; // 1 / tan(horizontal angle / 2)
         m[5] /= k; // 1 / tan(vertical angle / 2)
         if (!firstPerson)
-            g_projection[0] = m[0], g_projection[1] = m[5];
+            g_projection[0] = m[0], g_projection[1] = m[5], g_depthTerms[0] = m[10], g_depthTerms[1] = m[14];
     }
 
     // ZViewSpace::SetClipPlanesFromCameraSpace: what a camera draws is chosen with the planes of
@@ -555,6 +557,13 @@ bool Display::Projection(float& sx, float& sy)
     sx = g_projection[0];
     sy = g_projection[1];
     return sx > 0.f && sy > 0.f;
+}
+
+bool Display::DepthTerms(float& scale, float& offset)
+{
+    scale = g_depthTerms[0];
+    offset = g_depthTerms[1];
+    return scale > 0.f && offset < 0.f;
 }
 
 const uint8_t* Display::LastCameraSpace()

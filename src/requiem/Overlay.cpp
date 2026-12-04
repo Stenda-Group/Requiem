@@ -14,6 +14,7 @@
 #include "Rating.h"
 #include "Developer.h"
 #include "Fxaa.h"
+#include "Post.h"
 #include "Gamepad.h"
 #include "Update.h"
 #include "FreeCam.h"
@@ -487,6 +488,10 @@ namespace
             ImGui::TextDisabled("· %u Hz", p.FullScreen_RefreshRateInHz);
         }
         Row("Antialiasing", "%s", !Config::Get().antialiasing ? "Off" : Fxaa::Active() ? "FXAA" : "FXAA (in missions)");
+        Row("Ambient occlusion", "%s", !Config::Get().ambientOcclusion ? "Off"
+                                       : !Post::DepthReadable()         ? "Unavailable (depth not readable)"
+                                       : Post::Occluding()              ? "SSAO"
+                                                                        : "SSAO (in missions)");
         if (Config::Get().horPlus && Display::HorPlusFactor() > 1.001f)
             Row("Field of view", "Hor+ (× %.2f wider)", Display::HorPlusFactor());
         else
@@ -623,6 +628,31 @@ namespace
         }
         Note("Smooths the jagged edges of walls, characters and objects in missions. Applied to the scene "
              "before the game's interface, which stays sharp.");
+
+        SectionTitle("Light and colour");
+        ImGui::Checkbox("Ambient occlusion (SSAO)", &settings.ambientOcclusion);
+        if (settings.ambientOcclusion && Post::Occluding())
+        {
+            ImGui::SameLine();
+            Pill("active", RED_SOFT);
+        }
+        if (settings.ambientOcclusion)
+        {
+            RowLabel("Strength");
+            ImGui::SetNextItemWidth(Em() * 12.f);
+            ImGui::SliderInt("##aoStrength", &settings.aoStrength, 0, 200, "%d %%");
+        }
+        Note("Darkens where surfaces meet - corners, the foot of a wall, under furniture, the folds of "
+             "clothes - as the light of a room does, which the 2006 engine never did.");
+        ImGui::Checkbox("Softer light and colours", &settings.colourGrading);
+        if (settings.colourGrading)
+        {
+            RowLabel("Strength");
+            ImGui::SetNextItemWidth(Em() * 12.f);
+            ImGui::SliderInt("##gradingStrength", &settings.gradingStrength, 0, 200, "%d %%");
+        }
+        Note("The deepest shadows lifted a little, the brightest highlights rolled off instead of clipped, "
+             "shadows a touch cooler and lights a touch warmer. Made by Requiem, in missions.");
 
         SectionTitle("Level of detail");
         RowLabel("Full detail up to");
@@ -1650,17 +1680,23 @@ namespace
 
 namespace
 {
-    // Two letters: the language chosen in Requiem's launcher, else Windows' own.
+    // Two letters: the language Requiem's launcher shows (the one chosen there, else the one
+    // it picked by itself, which it writes down too), else Windows' own. Read again every two
+    // seconds: a language changed in the launcher while the game runs is followed.
     const char* Language()
     {
         static char code[3] = {};
-        if (code[0])
+        static DWORD readAt = 0;
+        if (code[0] && GetTickCount() - readAt < 2000)
             return code;
+        readAt = GetTickCount();
         wchar_t path[MAX_PATH] = {}, chosen[8] = {};
         if (GetEnvironmentVariableW(L"LOCALAPPDATA", path, MAX_PATH))
         {
             wcscat_s(path, L"\\Requiem\\launcher.ini");
             GetPrivateProfileStringW(L"Launcher", L"language", L"", chosen, 8, path);
+            if (wcslen(chosen) != 2)
+                GetPrivateProfileStringW(L"Launcher", L"shown_language", L"", chosen, 8, path);
         }
         if (wcslen(chosen) == 2)
         {
@@ -1877,16 +1913,18 @@ namespace
         }
     }
 
+    constexpr float STATUS_HEIGHT = 28.f; // a line of the status HUD, at 1080 lines
+
     // A dark band that fades to the right, thin lines above and below, a coloured edge, the
     // sign and the word. "bottom" is where its lower edge goes; it slides in from the left.
     void DrawStatusLine(ImDrawList* list, const StatusLine& line, float bottom, float u)
     {
         const float alpha = EaseOut(line.shown);
         ImFont* font = FontFor(line.text);
-        const float size = 22.f * u, spacing = 1.6f * u;
-        const float height = 36.f * u, edge = 3.f * u, icon = 20.f * u;
+        const float size = 17.f * u, spacing = 1.2f * u;
+        const float height = STATUS_HEIGHT * u, edge = 3.f * u, icon = 15.f * u;
         const float textWidth = SpacedWidth(font, size, spacing, line.text);
-        const float width = edge + 12.f * u + icon + 11.f * u + textWidth + 64.f * u;
+        const float width = edge + 10.f * u + icon + 9.f * u + textWidth + 52.f * u;
         const float left = 48.f * u - (1.f - alpha) * 18.f * u;
         const ImVec2 min(std::floor(left), std::floor(bottom - height)), max(std::floor(left + width), std::floor(bottom));
         const ImVec4 tint = line.tint;
@@ -1897,7 +1935,7 @@ namespace
         const ImU32 band = IM_COL32(6, 6, 8, int(200 * alpha)), none = IM_COL32(6, 6, 8, 0);
         list->AddRectFilled(min, ImVec2(solid, max.y), band);
         list->AddRectFilledMultiColor(ImVec2(solid, min.y), max, band, none, none, band);
-        list->AddRectFilledMultiColor(min, ImVec2(min.x + 90.f * u, max.y), rgba(tint, 0.22f), rgba(tint, 0.f), rgba(tint, 0.f),
+        list->AddRectFilledMultiColor(min, ImVec2(min.x + 72.f * u, max.y), rgba(tint, 0.22f), rgba(tint, 0.f), rgba(tint, 0.f),
                                       rgba(tint, 0.22f));
         const float rule = std::max(1.f, u);
         list->AddRectFilledMultiColor(min, ImVec2(max.x, min.y + rule), rgba(tint, 0.6f), rgba(tint, 0.f), rgba(tint, 0.f),
@@ -1906,10 +1944,10 @@ namespace
                                       rgba(tint, 0.6f));
         list->AddRectFilled(min, ImVec2(min.x + edge, max.y), rgba(tint, beat));
 
-        const ImVec2 centre(min.x + edge + 12.f * u + icon * 0.5f, (min.y + max.y) * 0.5f);
+        const ImVec2 centre(min.x + edge + 10.f * u + icon * 0.5f, (min.y + max.y) * 0.5f);
         DrawSign(list, line.sign, centre, icon, u, rgba(tint, 1.f), IM_COL32(6, 6, 8, int(230 * alpha)));
 
-        const ImVec2 at(centre.x + icon * 0.5f + 11.f * u, std::floor((min.y + max.y - size) * 0.5f));
+        const ImVec2 at(centre.x + icon * 0.5f + 9.f * u, std::floor((min.y + max.y - size) * 0.5f));
         SpacedText(list, font, size, spacing, ImVec2(at.x + u, at.y + u), IM_COL32(0, 0, 0, int(160 * alpha)), line.text);
         SpacedText(list, font, size, spacing, at, rgba(ImVec4(0.97f, 0.96f, 0.94f, 1.f), 1.f), line.text);
     }
@@ -1945,9 +1983,9 @@ namespace
             suspicion.sign = detected ? Sign::EyeOpen : Sign::Eye;
             suspicion.beat = detected;
         }
-        // Nearest the health bar: Silent Assassin while it holds (pale gold), what lost it
+        // Nearest the health bar: Silent Assassin while it holds (green), what lost it
         // after (red for five seconds after each new cost, then grey). Shown again in gold if
-        // the costs go back to nothing (the witnesses dealt with, the tape taken).
+        // the costs go back to nothing (the witnesses dealt with, the tape taken), in green again.
         const Rating::State r = Rating::Get();
         const bool rated = s.ratingHud && !hidden && r.known;
         if (rated)
@@ -1955,7 +1993,7 @@ namespace
             const bool news = !r.silent && r.last >= 0 && GetTickCount() - r.lastAt < 5000;
             ratingText = r.silent ? SilentText() : RatingText(r);
             rating.text = ratingText.c_str();
-            rating.tint = r.silent ? ImVec4(0.88f, 0.74f, 0.40f, 1.f)
+            rating.tint = r.silent ? ImVec4(0.30f, 0.82f, 0.45f, 1.f)
                         : news     ? ImVec4(0.92f, 0.16f, 0.14f, 1.f)
                                    : ImVec4(0.60f, 0.60f, 0.64f, 1.f);
             rating.sign = r.silent ? Sign::Badge : Sign::BadgeLost;
@@ -1979,7 +2017,7 @@ namespace
             if (line->shown <= 0.f)
                 continue;
             DrawStatusLine(list, *line, bottom, u);
-            bottom -= (36.f + 6.f) * u * EaseOut(line->shown);
+            bottom -= (STATUS_HEIGHT + 5.f) * u * EaseOut(line->shown);
         }
     }
 

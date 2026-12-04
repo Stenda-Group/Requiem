@@ -86,6 +86,7 @@ add_library(Requiem SHARED
     src/requiem/Mods.cpp
     src/requiem/Awareness.cpp
     src/requiem/Rating.cpp
+    src/requiem/Post.cpp
     src/requiem/Developer.cpp
     src/requiem/Fxaa.cpp
     src/requiem/Detail.cpp

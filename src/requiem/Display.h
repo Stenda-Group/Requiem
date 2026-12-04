@@ -43,6 +43,8 @@ namespace Display
     // Scales of the world view's projection (1 / tan of the horizontal and vertical half
     // angles), Hor+ included; false before the first frame of a level.
     bool Projection(float& sx, float& sy);
+    // The same projection's depth terms: a depth buffer value d is at distance offset / (d - scale).
+    bool DepthTerms(float& scale, float& offset);
     // The camera space (ZCameraSpace) whose clip planes were set last: the view being drawn.
     const uint8_t* LastCameraSpace();
 }

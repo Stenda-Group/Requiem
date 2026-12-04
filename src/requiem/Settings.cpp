@@ -91,6 +91,11 @@ void Config::Load(const std::wstring& folder)
     s.uiProbe = ReadInt(L"Display", L"ui_probe", s.uiProbe) != 0;
     s.anisotropy = ReadInt(L"Graphics", L"anisotropy", s.anisotropy);
     s.antialiasing = ReadInt(L"Graphics", L"antialiasing", s.antialiasing) != 0;
+    s.ambientOcclusion = ReadInt(L"Graphics", L"ambient_occlusion", s.ambientOcclusion) != 0;
+    s.aoStrength = ReadInt(L"Graphics", L"ao_strength_percent", s.aoStrength);
+    s.colourGrading = ReadInt(L"Graphics", L"colour_grading", s.colourGrading) != 0;
+    s.gradingStrength = ReadInt(L"Graphics", L"grading_strength_percent", s.gradingStrength);
+    s.postTest = ReadText(L"Graphics", L"test_post", s.postTest);
     s.shadowResolution = ReadInt(L"Graphics", L"shadow_resolution", s.shadowResolution);
     s.detailDistance = ReadInt(L"Graphics", L"detail_distance_percent", int(s.detailDistance * 100.f)) / 100.f;
     s.replaceTextures = ReadInt(L"Textures", L"replace", s.replaceTextures) != 0;
@@ -168,6 +173,10 @@ void Config::Save()
     WriteValue(L"Display", L"native_resolution_set", s.nativeResolutionSet ? L"1" : L"0");
     WriteValue(L"Graphics", L"anisotropy", std::to_wstring(s.anisotropy));
     WriteValue(L"Graphics", L"antialiasing", s.antialiasing ? L"1" : L"0");
+    WriteValue(L"Graphics", L"ambient_occlusion", s.ambientOcclusion ? L"1" : L"0");
+    WriteValue(L"Graphics", L"ao_strength_percent", std::to_wstring(s.aoStrength));
+    WriteValue(L"Graphics", L"colour_grading", s.colourGrading ? L"1" : L"0");
+    WriteValue(L"Graphics", L"grading_strength_percent", std::to_wstring(s.gradingStrength));
     WriteValue(L"Graphics", L"shadow_resolution", std::to_wstring(s.shadowResolution));
     WriteValue(L"Graphics", L"detail_distance_percent", std::to_wstring(int(s.detailDistance * 100.f + 0.5f)));
     WriteValue(L"Textures", L"replace", s.replaceTextures ? L"1" : L"0");

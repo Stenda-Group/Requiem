@@ -1,0 +1,36 @@
+#pragma once
+#include <d3d9.h>
+
+#include "Fxaa.h"
+
+// Requiem's own finish on the game's picture: ambient occlusion, softer light, colour grading.
+//
+//  - The depth of the scene: the engine draws its scene into a texture of its own with a
+//    D24S8 depth buffer as large as the screen (CreateDepthStencilSurface). That one is created
+//    as an INTZ texture instead (the same 24-bit depth and 8-bit stencil, which the card can
+//    also read), so the passes below can see how far each pixel is.
+//  - Ambient occlusion (SSAO): where two surfaces meet (a wall and the floor, a cupboard and
+//    the wall, the folds of a curtain), less of the room's light reaches; the engine of 2006
+//    lights each surface on its own and does not darken them. Each pixel looks at the depth
+//    around it, in a world radius (60 cm), and is darkened by how much stands in front of its
+//    surface; then blurred without crossing edges.
+//  - Softer light and colour: the darkest shadows lifted a little, the brightest highlights
+//    rolled off instead of clipped, the shadows a touch cooler and the lights a touch warmer.
+//
+// It runs where FXAA runs, on the finished scene before the game's own effects and its HUD:
+// at the first copy the engine makes of it in a frame. Missions only.
+namespace Post
+{
+    // From CreateDepthStencilSurface: true if the scene's depth buffer was made readable (out set).
+    bool CreateSceneDepth(IDirect3DDevice9* device, UINT width, UINT height, D3DFORMAT format,
+                          D3DMULTISAMPLE_TYPE multisample, IDirect3DSurface9** out);
+
+    // Called before every StretchRect of the game, before FXAA; acts once per frame.
+    void BeforeCopy(IDirect3DDevice9* device, IDirect3DSurface9* source, unsigned long long frame,
+                    const Fxaa::Originals& originals);
+    void BeforeReset(); // releases what lives in video memory
+
+    bool DepthReadable(); // the scene's depth buffer was made readable
+    bool Active();        // applied during the last frames
+    bool Occluding();     // with ambient occlusion, during the last frames
+}

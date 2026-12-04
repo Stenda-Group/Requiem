@@ -67,6 +67,7 @@ const Sample = {
       case 'settings': return this.settings;
       case 'setSetting': this.settings[args.key] = args.value; return true;
       case 'setLanguage': this.language = args.language; return true;
+      case 'shownLanguage': return true;
       case 'mods': return this.mods;
       case 'setMod': this.mods.find(m => m.file === args.name).enabled = args.enabled; return this.mods;
       case 'install': await this.progress('install'); return { ...this.state(), installed: '0.1.1' };
@@ -633,6 +634,8 @@ const SCHEMA = [
   ]],
   ['graphics', [
     ['Graphics.antialiasing', 'toggle', 'fxaa', '1'],
+    ['Graphics.ambient_occlusion', 'toggle', 'ssao', '1'],
+    ['Graphics.colour_grading', 'toggle', 'grading', '1'],
     ['Graphics.anisotropy', 'segments', 'aniso', '16', [['0', '@settings.off'], ['4', '4×'], ['8', '8×'], ['16', '16×']]],
     ['Graphics.shadow_resolution', 'segments', 'shadows', '1024', [['256', '256'], ['512', '512'], ['1024', '1K'], ['2048', '2K']]],
     ['Graphics.detail_distance_percent', 'range', 'detail', '200', [100, 400, 25, '%']],
@@ -814,7 +817,10 @@ function renderMods(list) {
 (async () => {
   Field.start();
   // the language is known with the first state, before the intro ends
-  const first = refresh().then(() => { I18n.pick(state.language, state.systemLanguage); I18n.apply(); drawLanguages(); });
+  const first = refresh().then(() => {
+    I18n.pick(state.language, state.systemLanguage); I18n.apply(); drawLanguages();
+    call('shownLanguage', { language: I18n.lang }).catch(() => {}); // the game's HUD speaks it too
+  });
   await intro();
   await first;
   show(location.hash.slice(1) || 'home');
