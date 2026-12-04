@@ -11,7 +11,7 @@
 - the SHA-256 of each is appended to the notes, where the in-game update reads it:
   a file whose checksum does not match is never installed;
 - only the three most recent releases are kept: older ones are deleted with their tags
-  (never the HD texture packs, "textures-<n>": tools/publish_textures.py).
+  (never a "textures-<n>" release, from the time HD textures were a pack).
 
 The GitHub token comes from `git credential fill`; it is never printed.
 Build first (tools\\build.cmd).

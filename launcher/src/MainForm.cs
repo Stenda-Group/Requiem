@@ -55,6 +55,14 @@ namespace Requiem.Launcher
             }
         }
 
+        // A generation of HD textures stops with the window (Real-ESRGAN with it): the next one
+        // resumes where it stopped.
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            HdTextures.Cancel();
+            base.OnFormClosing(e);
+        }
+
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);

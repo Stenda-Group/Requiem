@@ -41,16 +41,16 @@ if (host) {
 }
 function on(event, f) { (listeners[event] = listeners[event] || []).push(f); }
 
-// What a browser sees: one supported game, Requiem one version behind, no texture pack yet.
+// What a browser sees: one supported game, Requiem one version behind, no HD textures made yet.
 const Sample = {
   settings: {},
   language: '',
-  packParts: 0,
+  made: 0,
   mods: [{ name: 'ExampleMod', file: 'ExampleMod.dll', enabled: true, description: 'Requiem SDK example mod', version: '0.1.0' }],
   state() {
     return { launcher: '0.1.1', found: true, steam: true, folder: 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Hitman Blood Money',
-      store: 'Steam', number: 26089, supported: true, running: false, installed: '0.1.0', textures: this.packParts ? 2505 : 0,
-      language: this.language, systemLanguage: (navigator.language || 'en').slice(0, 2), pack: { tag: this.packParts ? 'textures-1' : '', parts: this.packParts } };
+      store: 'Steam', number: 26089, supported: true, running: false, installed: '0.1.0', textures: this.made,
+      language: this.language, systemLanguage: (navigator.language || 'en').slice(0, 2), hd: { busy: false, upscaler: this.made > 0, made: this.made } };
   },
   async progress(task, to = 1) {
     for (let i = 0; i <= 24; i++) {
@@ -63,14 +63,20 @@ const Sample = {
     switch (cmd) {
       case 'state': return this.state();
       case 'latest': return { version: '0.1.1', date: '2026-12-04T10:00:00Z', page: 'https://github.com/Stenda-Group/Requiem/releases', installable: true, size: 1200000, notes: '## What is new\n\n- **Launcher**: install, update and play from one window.\n- Borderless window fixed after a resolution change.' };
-      case 'pack': return { tag: 'textures-1', size: 2.1e9, parts: 8, date: '2026-12-04T10:00:00Z' };
+      case 'hdCheck': return { total: 6213, todo: 6213 - this.made };
       case 'settings': return this.settings;
       case 'setSetting': this.settings[args.key] = args.value; return true;
       case 'setLanguage': this.language = args.language; return true;
       case 'mods': return this.mods;
       case 'setMod': this.mods.find(m => m.file === args.name).enabled = args.enabled; return this.mods;
       case 'install': await this.progress('install'); return { ...this.state(), installed: '0.1.1' };
-      case 'installPack': await this.progress('pack'); this.packParts = 8; return this.state();
+      case 'hdGenerate':
+        for (let i = 0; i <= 40; i++) {
+          const stage = i < 6 ? 'upscaler' : i < 8 ? 'scanning' : 'generating', done = Math.max(0, Math.round(6213 * (i - 8) / 32));
+          listeners.progress?.forEach(f => f({ task: 'hd', stage, value: stage === 'generating' ? done / 6213 : i / 8, done, total: 6213, remaining: (40 - i) * 50 }));
+          await new Promise(r => setTimeout(r, 80));
+        }
+        this.made = 6213; return { made: 6213, total: 6213, failed: 0, state: this.state() };
       default: return true;
     }
   },
@@ -267,7 +273,6 @@ function countTo(node, value) {
 
 function chip(key, kind) { return `<span class="chip ${kind}">${escapeHtml(t(key))}</span>`; }
 function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
-function gigabytes(bytes) { return (bytes / 1e9).toLocaleString(I18n.locale(), { maximumFractionDigits: 1 }) + (I18n.lang === 'fr' ? ' Go' : I18n.lang === 'ru' ? ' ГБ' : ' GB'); }
 
 function newer(a, b) {
   const x = String(a).match(/\d+/g) || [], y = String(b).match(/\d+/g) || [];
@@ -305,7 +310,7 @@ function translate() {
   $('#crumb').textContent = t('nav.' + current);
   renderState();
   renderNotes();
-  renderPack();
+  renderHd();
   if (current === 'settings') buildSettings();
   if (current === 'mods') renderMods(mods);
 }
@@ -330,19 +335,19 @@ function show(page) {
   if (page === 'home') { const w = $('.wordmark.big'); w.classList.remove('play'); void w.getBoundingClientRect(); w.classList.add('play'); }
   if (page === 'settings') loadSettings();
   if (page === 'mods') loadMods();
-  if (page === 'textures') loadPack();
+  if (page === 'textures') loadHd();
 }
 $$('nav a').forEach((a, i) => a.style.setProperty('--i', i));
 addEventListener('hashchange', () => show(location.hash.slice(1)));
 
 /* ================================================================== state */
 
-let state = {}, latest = null, pack = null, busy = false, packBusy = false;
+let state = {}, latest = null, hd = null, busy = false;
 
 async function refresh() {
   try { state = await call('state'); } catch (e) { return; }
   renderState();
-  renderPack();
+  renderHd();
 }
 
 function renderState() {
@@ -382,9 +387,11 @@ function renderState() {
   renderRelease();
 }
 
-function packComplete() {
-  return !!(pack && !pack.error && state.pack && state.pack.tag === pack.tag && state.pack.parts >= pack.parts);
-}
+// A generation runs in the launcher, whoever started it (this page may have been reloaded).
+const hdBusy = () => !!(state.hd && state.hd.busy);
+const hdMissing = () => !!(hd && !hd.error && hd.todo > 0);
+// What the AI does on a recent graphics card: about 0.3 s a texture.
+const hdMinutes = n => Math.max(1, Math.ceil(n * 0.3 / 60));
 
 function renderRelease() {
   const s = state, primary = $('#primary'), withPack = $('#with-pack'), rq = [];
@@ -397,21 +404,20 @@ function renderRelease() {
     if (s.installed && newer(latest.version, s.installed)) rq.push(chip('chip.update', 'amber'));
   }
   $('#rq-chips').innerHTML = rq.join('');
-  const packMissing = !!(pack && !pack.error && !packComplete());
   let label = null, task = null;
   if (s.found && s.supported && !latest.error && latest.installable) {
     if (!s.installed) { label = t('home.install', { v: latest.version }); task = 'install'; }
     else if (newer(latest.version, s.installed)) { label = t('home.update', { v: latest.version }); task = 'install'; }
   }
-  if (!label && s.found && s.supported && s.installed && packMissing) { label = t('home.getPack'); task = 'pack'; }
+  if (!label && s.found && s.supported && s.installed && hdMissing() && !hdBusy()) { label = t('home.getPack'); task = 'hd'; }
   primary.dataset.task = task || '';
   primary.classList.toggle('hidden', !label);
   primary.classList.toggle('accent', !!label);
-  primary.disabled = busy || packBusy || !!s.running;
+  primary.disabled = busy || hdBusy();
   if (label) primary.textContent = label;
-  // installing Requiem brings the HD textures along, unless the box is unticked
-  withPack.classList.toggle('hidden', !(task === 'install' && packMissing));
-  if (pack && !pack.error) withPack.querySelector('span').textContent = t('home.withPack', { size: gigabytes(pack.size) });
+  // installing Requiem goes on with the HD textures, unless the box is unticked
+  withPack.classList.toggle('hidden', !(task === 'install' && hdMissing() && !hdBusy()));
+  if (hdMissing()) withPack.querySelector('span').textContent = t('home.withPack', { min: hdMinutes(hd.todo) });
 }
 
 async function loadLatest() {
@@ -455,23 +461,33 @@ function markdown(text) {
 
 /* ================================================================== progress */
 
-const bars = { install: '#install-progress', pack: '#pack-progress' };
+const bars = { install: '#install-progress', hd: '#hd-progress' };
 on('progress', m => {
   const box = $(bars[m.task]);
   if (!box) return;
-  box.classList.remove('hidden');
-  box.querySelector('.stage').textContent = t('stage.' + m.stage);
-  box.querySelector('.value').textContent = Math.floor(m.value * 100) + ' %';
-  box.querySelector('.fill').style.width = (m.value * 100) + '%';
-  // the overview shows the pack's download too
-  if (m.task === 'pack' && current === 'home') {
-    const home = $('#install-progress');
-    home.classList.remove('hidden');
-    home.querySelector('.stage').textContent = t('nav.textures') + ' · ' + t('stage.' + m.stage);
-    home.querySelector('.value').textContent = Math.floor(m.value * 100) + ' %';
-    home.querySelector('.fill').style.width = (m.value * 100) + '%';
+  const stage = t('stage.' + m.stage);
+  const fill = (b, text) => {
+    b.classList.remove('hidden');
+    b.querySelector('.stage').textContent = text;
+    b.querySelector('.value').textContent = Math.floor(m.value * 100) + ' %';
+    b.querySelector('.fill').style.width = (m.value * 100) + '%';
+  };
+  fill(box, stage);
+  if (m.task === 'hd') {
+    if (state.hd && !state.hd.busy) { state.hd.busy = true; renderRelease(); }
+    hdRun = m;
+    renderHd();
+    // the overview follows the textures too, with room for the count
+    let line = t('nav.textures') + ' · ' + stage;
+    if (m.stage === 'generating' && m.total) line += ` · ${hdCount(m)}`;
+    if (m.stage === 'generating' && m.remaining > 0) line += ' · ' + hdLeft(m);
+    fill($('#install-progress'), line);
   }
 });
+// The last progress of a generation, shown in the card.
+let hdRun = null;
+const hdCount = m => `${m.done.toLocaleString(I18n.locale())} / ${m.total.toLocaleString(I18n.locale())}`;
+const hdLeft = m => t('tex.left', { min: Math.max(1, Math.round(m.remaining / 60)) });
 function hideBars() { setTimeout(() => Object.values(bars).forEach(s => $(s).classList.add('hidden')), 1200); }
 
 /* ================================================================== actions */
@@ -494,7 +510,7 @@ async function installRequiem() {
     toast(t('toast.installed', { v: state.installed }), 'good');
     if (state.restartNeeded) toast(t('toast.launcherUpdated'), 'good', { label: t('toast.restart'), run: () => call('restart') });
     busy = false;
-    if ($('#with-pack input').checked && pack && !pack.error && !packComplete()) await installPack();
+    if ($('#with-pack input').checked && hdMissing()) { hideBars(); renderState(); await makeHd(); return; }
   } catch (e) {
     toast(e.message);
   }
@@ -503,24 +519,30 @@ async function installRequiem() {
   renderState();
 }
 
-async function installPack() {
-  if (packBusy) return;
-  packBusy = true; renderState(); renderPack();
+async function makeHd() {
+  if (hdBusy()) return;
+  if (state.hd) state.hd.busy = true;
+  renderState(); renderHd();
   try {
-    state = await call('installPack');
-    toast(t('toast.packInstalled'), 'good');
+    const end = await call('hdGenerate');
+    state = end.state;
+    toast(t('toast.hdMade'), 'good');
+    if (end.failed) toast(t('toast.hdFailed', { n: end.failed }));
   } catch (e) {
     toast(e.message, e.code === 'cancelled' ? 'good' : '');
-    refresh();
+    await refresh();
   }
-  packBusy = false;
+  if (state.hd) state.hd.busy = false;
+  hdRun = null;
   hideBars();
-  renderState(); renderPack();
+  hd = null;
+  await loadHd(true);
+  renderState();
 }
 
-$('#primary').addEventListener('click', () => ($('#primary').dataset.task === 'pack' ? installPack() : installRequiem()));
-$('#pack-go').addEventListener('click', installPack);
-$('#pack-cancel').addEventListener('click', () => call('cancelPack'));
+$('#primary').addEventListener('click', () => ($('#primary').dataset.task === 'hd' ? makeHd() : installRequiem()));
+$('#hd-go').addEventListener('click', makeHd);
+$('#hd-cancel').addEventListener('click', () => call('hdCancel'));
 
 $('#choose-folder').addEventListener('click', async () => {
   try { state = await call('pickFolder'); renderState(); } catch (e) { toast(e.message); }
@@ -538,35 +560,52 @@ $('#news-page').addEventListener('click', () => latest && latest.page && call('o
 // Fallback for runtimes without "app-region: drag": the title bar moves the window by hand.
 $('#titlebar .drag').addEventListener('mousedown', e => { if (e.button === 0) call('drag'); });
 
-/* ================================================================== the texture pack */
+/* ================================================================== the HD textures */
 
-async function loadPack() {
-  if (pack && !pack.error) { renderPack(); return; }
-  try { pack = await call('pack'); } catch (e) { pack = { error: e.code || 'github_unreachable' }; }
-  renderPack();
-  renderRelease();
+// What is still to make: the launcher reads the game's archives (a few seconds) and compares
+// them with what was made, and with which recipe.
+let hdLoading = null;
+async function loadHd(force) {
+  if (hd && !hd.error && !force) { renderHd(); return; }
+  if (!state.found) { renderHd(); return; }
+  if (hdLoading) return hdLoading;
+  hdLoading = (async () => {
+    try { hd = await call('hdCheck'); } catch (e) { hd = { error: e.code || 'unexpected' }; }
+    hdLoading = null;
+    renderHd();
+    renderRelease();
+  })();
+  return hdLoading;
 }
 
-function renderPack() {
-  const name = $('#pack-name'), size = $('#pack-size'), chips = [], go = $('#pack-go');
-  if (!pack) { name.textContent = t('tex.reading'); return; }
-  if (pack.error) {
-    name.textContent = t('err.' + pack.error);
-    size.textContent = '';
-    go.classList.add('hidden');
+function renderHd() {
+  const name = $('#hd-name'), time = $('#hd-time'), go = $('#hd-go'), chips = [];
+  const running = hdBusy();
+  time.textContent = '';
+  if (!state.found) {
+    name.textContent = t('game.notFound');
+  } else if (running && hdRun && hdRun.stage === 'generating' && hdRun.total) {
+    name.textContent = hdCount(hdRun);
+    if (hdRun.remaining > 0) { const left = hdLeft(hdRun); time.textContent = left.charAt(0).toUpperCase() + left.slice(1); }
+  } else if (!hd) {
+    name.textContent = t('tex.scanning');
+  } else if (hd.error) {
+    name.textContent = t('err.' + hd.error);
+  } else if (hd.todo === 0) {
+    name.textContent = t('tex.allMade', { total: hd.total.toLocaleString(I18n.locale()) });
+    chips.push(chip('chip.installed', 'green'));
   } else {
-    name.textContent = t('tex.installedPack', { tag: pack.tag.replace(/^textures-/, '') });
-    size.textContent = t('tex.packOf', { size: gigabytes(pack.size), parts: pack.parts });
-    const mine = state.pack || {};
-    if (packComplete()) chips.push(chip('chip.installed', 'green'));
-    else if (mine.tag === pack.tag && mine.parts > 0) chips.push(chip('chip.partial', 'amber'));
-    else if (mine.tag && mine.tag !== pack.tag) chips.push(chip('chip.update', 'amber'));
-    go.textContent = t(mine.tag && mine.tag !== pack.tag ? 'tex.update' : 'tex.download');
-    go.classList.toggle('hidden', packComplete() || packBusy);
-    go.disabled = busy || !!state.running || !state.found;
+    const made = hd.total - hd.todo, n = v => v.toLocaleString(I18n.locale());
+    name.textContent = made > 0 ? t('tex.toFinish', { todo: n(hd.todo), total: n(hd.total) }) : t('tex.toMake', { total: n(hd.total) });
+    time.textContent = t('tex.time', { min: hdMinutes(hd.todo) });
+    if (made > 0) chips.push(chip('chip.partial', 'amber'));
   }
-  $('#pack-chips').innerHTML = chips.join('');
-  $('#pack-cancel').classList.toggle('hidden', !packBusy);
+  go.textContent = t(hd && !hd.error && hd.todo < hd.total ? 'tex.resume' : 'tex.generate');
+  go.classList.toggle('hidden', running || !hdMissing());
+  go.disabled = busy || !state.found;
+  $('#hd-chips').innerHTML = chips.join('');
+  $('#hd-cancel').classList.toggle('hidden', !running);
+  $('#upscaler-chips').innerHTML = state.hd ? chip(state.hd.upscaler ? 'chip.installed' : 'chip.toDownload', state.hd.upscaler ? 'green' : 'amber') : '';
 }
 
 /* ================================================================== settings */
@@ -772,7 +811,7 @@ function renderMods(list) {
   show(location.hash.slice(1) || 'home');
   renderState();
   loadLatest();
-  loadPack();
+  loadHd();
   call('mods').then(renderMods).catch(() => {});
   setInterval(refresh, 3000);
 })();

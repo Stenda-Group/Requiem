@@ -149,7 +149,7 @@ namespace Requiem.Launcher
             state["installed"] = InstalledVersion();
             state["textures"] = CountFiles(Path.Combine(RequiemFolder, "textures", "replace"), "*.dds");
             // an update replaced Requiem.exe: the new one runs from the next start
-            state["pack"] = TexturePack.State();
+            state["hd"] = HdTextures.State();
             state["restartNeeded"] = File.Exists(System.Reflection.Assembly.GetExecutingAssembly().Location + ".old");
             return state;
         }

@@ -11,14 +11,18 @@ namespace Requiem.Launcher
     internal static class Program
     {
         [STAThread]
-        private static void Main()
+        private static int Main(string[] args)
         {
+            // "Requiem.exe --hd ...": the HD texture generator without a window (Hd/Cli.cs).
+            if (args.Length > 0 && args[0] == "--hd")
+                return Hd.Cli.Run(args);
             // Registered before any method that names a WebView2 type is compiled: Run() is kept
             // out of Main for that reason.
             AppDomain.CurrentDomain.AssemblyResolve += ResolveEmbedded;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Run();
+            return 0;
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

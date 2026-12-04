@@ -48,13 +48,16 @@ namespace Requiem.Launcher
                 case "install":
                     await Releases.Install((stage, value) => Progress("install", stage, value));
                     return Game.State();
-                case "pack":
-                    return await TexturePack.Latest();
-                case "installPack":
-                    await TexturePack.Install((stage, value) => Progress("pack", stage, value));
-                    return Game.State();
-                case "cancelPack":
-                    TexturePack.Cancel();
+                case "hdCheck":
+                    return await HdTextures.Check();
+                case "hdGenerate":
+                    {
+                        Dictionary<string, object> result = await HdTextures.Generate(m_form.Send);
+                        result["state"] = Game.State();
+                        return result;
+                    }
+                case "hdCancel":
+                    HdTextures.Cancel();
                     return true;
                 case "setLanguage":
                     {

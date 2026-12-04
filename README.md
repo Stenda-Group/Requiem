@@ -26,7 +26,7 @@
 ## What it does
 
 - 🖥️ **Any screen** — up to 4K and 32:9, wider field of view, a bigger HUD, borderless window.
-- 🎨 **Sharper pictures** — HD textures, antialiasing, better shadows and filtering.
+- 🎨 **Sharper pictures** — HD textures made on your own PC by an AI upscaler, antialiasing, better shadows and filtering.
 - 🎮 **Xbox controller**, menus included.
 - 🚀 **A launcher** — install, update, settings and mods in one window, in five languages.
 - 🎛️ **An in-game menu** — player options, free camera, every mission unlocked.
@@ -46,7 +46,7 @@ Visual Studio 2022 (C++), the .NET SDK, then `tools\build.cmd --install`.
 ## Credits
 
 [ReHitman](https://github.com/ReGlacier/ReHitman) for the engine's reverse engineering ·
-[MinHook](https://github.com/TsudaKageyu/minhook) · [Dear ImGui](https://github.com/ocornut/imgui) ·
+[Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) · [MinHook](https://github.com/TsudaKageyu/minhook) · [Dear ImGui](https://github.com/ocornut/imgui) ·
 [nlohmann/json](https://github.com/nlohmann/json) · [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/)
 
 <sub>A fan project, not affiliated with IO Interactive.</sub>
