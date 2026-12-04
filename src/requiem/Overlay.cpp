@@ -1071,6 +1071,12 @@ namespace
             RowLabel("Range");
             ImGui::SetNextItemWidth(Em() * 12.f);
             ImGui::SliderFloat("##instinctrange", &settings.instinctRange, 10.f, 150.f, "%.0f m");
+            RowLabel("Sound volume");
+            ImGui::SetNextItemWidth(Em() * 12.f);
+            ImGui::SliderFloat("##instinctvolume", &settings.instinctVolume, 0.f, 1.f, "%.2f");
+            RowLabel("Game sound muffled");
+            ImGui::SetNextItemWidth(Em() * 12.f);
+            ImGui::SliderFloat("##instinctmuffle", &settings.instinctMuffle, 0.f, 1.f, "%.2f");
             RowLabel("Controller button");
             static const char* const LABELS[] = {"A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Back", "Start",
                                                  "Left stick (click)", "Right stick (click)", "D-pad up",
@@ -1091,9 +1097,11 @@ namespace
                         settings.gamepadInstinct = i < 0 ? "" : names[i];
                 ImGui::EndCombo();
             }
-            Note("Civilians in white, guards and police in amber, targets in red, seen through the walls. The key "
-                 "is in Keys above (mouse button 4 by default). In a mission the controller button no longer "
-                 "does what the game gave it.");
+            Note("The picture turns grey; the people within range are outlined, through "
+                 "the walls too: civilians in white, guards and police in amber, targets all in red; "
+                 "the game's sound is muffled. The key is "
+                 "in Keys above (mouse button 4 by default). In a mission the controller button no longer does "
+                 "what the game gave it.");
         }
 
         SectionTitle("Controller");
@@ -1598,73 +1606,6 @@ namespace
     }
 }
 
-namespace
-{
-    // Instinct: the actors the engine does not draw (too far, out of their room's view) are
-    // shown where they stand, as a silhouette in their colour - the ones it draws are
-    // coloured in the scene itself (Instinct.cpp).
-    void InstinctFigures()
-    {
-        const float strength = Instinct::Strength();
-        if (strength <= 0.f)
-            return;
-        float cm[9], cp[3], sx = 0.f, sy = 0.f;
-        if (!FreeCam::View(cm, cp) || !Display::Projection(sx, sy))
-            return;
-        std::vector<Instinct::Figure> figures = Instinct::Unseen();
-        std::sort(figures.begin(), figures.end(),
-                  [](const Instinct::Figure& a, const Instinct::Figure& b) { return a.distance > b.distance; });
-        const ImVec2 screen = ImGui::GetIO().DisplaySize;
-        ImDrawList* list = ImGui::GetBackgroundDrawList();
-        auto project = [&](const float* p, float up, ImVec2& out) {
-            const float d[3] = {p[0] - cp[0], p[1] + up - cp[1], p[2] - cp[2]};
-            const float z = d[0] * cm[0] + d[1] * cm[1] + d[2] * cm[2];
-            if (z < 30.f)
-                return false;
-            const float x = (d[0] * cm[6] + d[1] * cm[7] + d[2] * cm[8]) / z * sx;
-            const float y = (d[0] * cm[3] + d[1] * cm[4] + d[2] * cm[5]) / z * sy;
-            out = ImVec2(screen.x * 0.5f * (1.f + x), screen.y * 0.5f * (1.f - y));
-            return true;
-        };
-        for (const Instinct::Figure& f : figures)
-        {
-            ImVec2 feet, top;
-            if (!project(f.pos, 0.f, feet) || !project(f.pos, 180.f, top))
-                continue;
-            const float height = feet.y - top.y;
-            if (height < 4.f || feet.x < -height || feet.x > screen.x + height || top.y > screen.y || feet.y < 0.f)
-                continue;
-            // Along the line from the feet to the top of the head (it leans with the
-            // perspective): a torso with round shoulders, then the head apart from it.
-            const ImVec2 axis(top.x - feet.x, top.y - feet.y);
-            const auto at = [&](float k) { return ImVec2(feet.x + axis.x * k, feet.y + axis.y * k); };
-            const float head = height * 0.075f;     // radius
-            const float shoulders = height * 0.13f; // half width
-            const float angle = std::atan2(axis.y, axis.x);
-            const ImVec2 across(-std::sin(angle), std::cos(angle)); // perpendicular to the axis
-            const ImVec2 s = at(0.80f - shoulders / height);         // centre of the shoulders' arc
-            const ImVec2 headAt = at(1.f - head / height);
-            const ImU32 fill = ImGui::ColorConvertFloat4ToU32(ImVec4(f.colour[0], f.colour[1], f.colour[2], 0.5f * strength));
-            const ImU32 edge = ImGui::ColorConvertFloat4ToU32(ImVec4(f.colour[0], f.colour[1], f.colour[2], 0.9f * strength));
-            const float foot = shoulders * 0.7f;
-            for (int pass = 0; pass < (height >= 12.f ? 2 : 1); ++pass)
-            {
-                list->PathLineTo(ImVec2(feet.x - across.x * foot, feet.y - across.y * foot));
-                list->PathLineTo(ImVec2(s.x - across.x * shoulders, s.y - across.y * shoulders));
-                list->PathArcTo(s, shoulders, angle - 3.14159265f * 0.5f, angle + 3.14159265f * 0.5f);
-                list->PathLineTo(ImVec2(feet.x + across.x * foot, feet.y + across.y * foot));
-                if (pass == 0)
-                    list->PathFillConvex(fill);
-                else
-                    list->PathStroke(edge, ImDrawFlags_Closed, 1.5f);
-            }
-            list->AddCircleFilled(headAt, head, fill);
-            if (height >= 12.f)
-                list->AddCircle(headAt, head, edge, 0, 1.5f);
-        }
-    }
-}
-
 void Overlay::Draw(IDirect3DDevice9* device)
 {
     if (!g_ready)
@@ -1699,7 +1640,7 @@ void Overlay::Draw(IDirect3DDevice9* device)
 
     CaptureKey();
     if (!g_open && g_openAnim <= 0.f && !settings.showFps && g_noticeTime <= 0.f &&
-        !(settings.actorLabels && Player::InMission()) && Instinct::Strength() <= 0.f)
+        !(settings.actorLabels && Player::InMission()))
         return;
 
     ImGui_ImplDX9_NewFrame();
@@ -1727,7 +1668,6 @@ void Overlay::Draw(IDirect3DDevice9* device)
     g_toastTime = std::max(0.f, g_toastTime - dt);
     g_noticeTime = std::max(0.f, g_noticeTime - dt);
 
-    InstinctFigures();
     ActorLabels();
     if (g_openAnim > 0.f)
         MainWindow(dt);

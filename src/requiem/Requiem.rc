@@ -25,3 +25,8 @@ BEGIN
         VALUE "Translation", 0x409, 1200
     END
 END
+
+// Instinct's sound (Instinct.cpp): heard when it starts, and backwards when it ends.
+#ifdef REQUIEM_INSTINCT_SOUND
+101 RCDATA "instinct.wav"
+#endif

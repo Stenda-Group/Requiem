@@ -382,11 +382,11 @@ namespace
             if (!group)
                 return false;
             g.geom = group;
+            g.base = geom;
             g.actor = actor;
             g.kind = *reinterpret_cast<const int32_t*>(a + CHARACTER_TYPE);
             g.state = *reinterpret_cast<const int8_t*>(a + ACTOR_STATE);
-            float mat[9];
-            Virtual<FnGetRootTM>(actor, VT_GET_ROOT_TM)(actor, mat, g.pos);
+            Virtual<FnGetRootTM>(actor, VT_GET_ROOT_TM)(actor, g.mat, g.pos);
             return true;
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
@@ -522,4 +522,9 @@ bool Actors::ReadOne(void* actor, Info& info)
         return false;
     MakeLabels(info);
     return true;
+}
+
+bool Actors::GroupOf(void* actor, Group& group)
+{
+    return actor && ReadGroup(actor, group);
 }

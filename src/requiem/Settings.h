@@ -48,6 +48,8 @@ struct Settings
     // [Instinct] (held: the people of the mission seen through the walls, by what they are)
     bool instinct = true;
     float instinctRange = 50.f;    // metres
+    float instinctVolume = 0.8f;   // its sound, 0 to 1
+    float instinctMuffle = 0.8f;   // how muffled the game's sound gets, 0 (not at all) to 1
 
     // [Update]
     bool checkUpdates = true;      // read the latest GitHub release at start-up

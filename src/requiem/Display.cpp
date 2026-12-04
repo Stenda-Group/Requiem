@@ -145,6 +145,46 @@ namespace
             g_projection[0] = m[0], g_projection[1] = m[5];
     }
 
+    // ZViewSpace::SetClipPlanesFromCameraSpace: what a camera draws is chosen with the planes of
+    // its camera space (ZCameraSpace, 0x30: up to twelve planes, their count at 0x138), set
+    // from the game's own angle. Widened by Hor+, the picture showed at its sides what those
+    // planes had left out: blank strips, filled in only once the view turned. The side planes
+    // go through the camera (no distance term): a plane of normal (nx, ny, nz) meets z = 1 at
+    // -nz / nx (or -nz / ny), so multiplying nz by the factor widens it by as much. They are
+    // put back afterwards: the camera space is read again for the projection.
+    using FnClipPlanes = void(__fastcall*)(void* view, void* edx, uint8_t* space);
+    FnClipPlanes o_ClipPlanes = nullptr;
+    constexpr uint32_t SPACE_PLANES = 0x30;
+    constexpr uint32_t SPACE_PLANE_COUNT = 0x138;
+    constexpr uint32_t SPACE_ORTHOGONAL = 0x140;
+    constexpr float CLIP_MARGIN = 1.03f; // a little more, for what stands at the very edge
+
+    const uint8_t* g_lastSpace = nullptr;
+
+    void __fastcall h_ClipPlanes(void* view, void* edx, uint8_t* space)
+    {
+        g_lastSpace = space;
+        const float k = Display::HorPlusFactor();
+        if (!space || !Config::Get().horPlus || k <= 1.001f || space[SPACE_ORTHOGONAL])
+            return o_ClipPlanes(view, edx, space);
+        auto* planes = reinterpret_cast<float*>(space + SPACE_PLANES);
+        const uint32_t count = (std::min)(*reinterpret_cast<const uint32_t*>(space + SPACE_PLANE_COUNT), 12u);
+        float saved[48];
+        std::memcpy(saved, planes, sizeof(float) * 4 * count);
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            float* n = planes + 4 * i;
+            if (std::fabs(n[3]) > 1e-3f || std::fabs(n[2]) > 0.999f)
+                continue; // near and far, or a plane that does not go through the camera
+            n[2] *= k * CLIP_MARGIN;
+            const float length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+            if (length > 0.f)
+                n[0] /= length, n[1] /= length, n[2] /= length;
+        }
+        o_ClipPlanes(view, edx, space);
+        std::memcpy(planes, saved, sizeof(float) * 4 * count);
+    }
+
     // The screen's modes, without duplicates, within what the engine's list can hold.
     std::vector<Display::Mode> ReadScreenModes()
     {
@@ -272,6 +312,21 @@ bool Display::Install()
         if (s == MH_OK)
             s = MH_EnableHook(const_cast<uint8_t*>(projection));
         Log::Write("Hook %-34s %s (%s)", "CreateFrustumFromCameraSpace", s == MH_OK ? "installed" : "FAILED",
+                   MH_StatusToString(s));
+        all &= s == MH_OK;
+    }
+    else
+        all = false;
+
+    // ZViewSpace::SetClipPlanesFromCameraSpace (0x479790).
+    if (const uint8_t* clip = Pattern::Find(image, "53 55 8B 6C 24 0C 56 8B F1 6A 0C 8D 46 18 50 8B CD E8",
+                                            "ZViewSpace::SetClipPlanesFromCameraSpace"))
+    {
+        MH_STATUS s = MH_CreateHook(const_cast<uint8_t*>(clip), reinterpret_cast<void*>(&h_ClipPlanes),
+                                    reinterpret_cast<void**>(&o_ClipPlanes));
+        if (s == MH_OK)
+            s = MH_EnableHook(const_cast<uint8_t*>(clip));
+        Log::Write("Hook %-34s %s (%s)", "SetClipPlanesFromCameraSpace", s == MH_OK ? "installed" : "FAILED",
                    MH_StatusToString(s));
         all &= s == MH_OK;
     }
@@ -474,4 +529,9 @@ bool Display::Projection(float& sx, float& sy)
     sx = g_projection[0];
     sy = g_projection[1];
     return sx > 0.f && sy > 0.f;
+}
+
+const uint8_t* Display::LastCameraSpace()
+{
+    return g_lastSpace;
 }

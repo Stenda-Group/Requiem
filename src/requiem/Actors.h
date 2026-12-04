@@ -74,13 +74,17 @@ namespace Actors
     // group (the parent of its root bone, where its meshes hang), its kind and its state.
     struct Group
     {
-        const void* geom = nullptr;
+        const void* geom = nullptr;    // his group
+        const void* base = nullptr;    // his own geometry (ZGEOM::m_baseGeom), the one with the bones
         void* actor = nullptr;
         int kind = 0;
         int state = 1;
         float pos[3] = {}; // his feet
+        float mat[9] = {}; // his orientation (GetActorRootTM)
     };
     std::vector<Group> Groups();
+    // The same for one object built like them but not counted among them: 47.
+    bool GroupOf(void* actor, Group& group);
 
     const char* KindName(int kind);
     const char* StateName(int state);

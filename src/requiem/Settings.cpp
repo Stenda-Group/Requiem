@@ -112,6 +112,8 @@ void Config::Load(const std::wstring& folder)
     s.actorLabelRange = ReadFloat(L"Actors", L"label_range", s.actorLabelRange);
     s.instinct = ReadInt(L"Instinct", L"enabled", s.instinct) != 0;
     s.instinctRange = ReadFloat(L"Instinct", L"range", s.instinctRange);
+    s.instinctVolume = ReadFloat(L"Instinct", L"volume", s.instinctVolume);
+    s.instinctMuffle = ReadFloat(L"Instinct", L"muffle", s.instinctMuffle);
     s.gamepadInstinct = ReadText(L"Gamepad", L"instinct", s.gamepadInstinct);
     for (const KeyBinding& b : BINDINGS)
         s.*b.key = ReadInt(b.section, b.name, s.*b.key);
@@ -177,6 +179,10 @@ void Config::Save()
     WriteValue(L"Instinct", L"enabled", s.instinct ? L"1" : L"0");
     swprintf_s(number, L"%.0f", s.instinctRange);
     WriteValue(L"Instinct", L"range", number);
+    swprintf_s(number, L"%.2f", s.instinctVolume);
+    WriteValue(L"Instinct", L"volume", number);
+    swprintf_s(number, L"%.2f", s.instinctMuffle);
+    WriteValue(L"Instinct", L"muffle", number);
     WriteValue(L"Gamepad", L"instinct", Wide(s.gamepadInstinct));
     for (const KeyBinding& b : BINDINGS)
         WriteValue(b.section, b.name, std::to_wstring(s.*b.key));

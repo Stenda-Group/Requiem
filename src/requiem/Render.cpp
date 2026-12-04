@@ -246,6 +246,7 @@ namespace
         if (parameters)
             LogParameters("Reset requested", *parameters);
         Fxaa::BeforeReset();
+        Instinct::BeforeReset();
         Textures::BeforeReset(device);
         const HRESULT hr = o_Reset(device, parameters);
         if (SUCCEEDED(hr) && parameters)
@@ -370,8 +371,8 @@ namespace
     HRESULT STDMETHODCALLTYPE h_StretchRect(IDirect3DDevice9* device, IDirect3DSurface9* src, const RECT* sr,
                                             IDirect3DSurface9* dst, const RECT* dr, D3DTEXTUREFILTERTYPE filter)
     {
-        Instinct::SceneCopied(src);
         Fxaa::BeforeCopy(device, src, g_state.frames, {o_SetTexture, o_SetSamplerState, o_StretchRect});
+        Instinct::BeforeCopy(device, src, g_state.frames, {o_SetTexture, o_SetSamplerState, o_StretchRect});
         return o_StretchRect(device, src, sr, dst, dr, filter);
     }
 

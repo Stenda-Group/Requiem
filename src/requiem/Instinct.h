@@ -1,52 +1,49 @@
-// Instinct, as in the later Hitman games: while its button is held, the people of the
-// mission are seen through the walls, coloured by what they are (civilians, guards,
-// targets).
+// Instinct, as in the later Hitman games: while its button is held the picture turns grey, the
+// game's sound is muffled (Muffle.h), and the people around 47 are outlined - through the walls
+// too, moving as they move. Targets are all in red.
 //
-// The engine only draws the actors near the camera (two to seven of the seventy of the
-// first mission, frame after frame), so Instinct works in two halves:
+//  - The engine only draws what the portals of the rooms in view reach: two to seven of the
+//    seventy actors of the first mission. While Instinct is on, the actors within range are
+//    added to what the camera draws (ZRenderDraw::CreateRenderEntries, with the volume the
+//    engine itself gives a visible actor), so they are animated and drawn like the others,
+//    hidden by the walls in front of them. Only into the world's camera: the UI windows' one is
+//    drawn after the picture has turned grey.
+//  - Each of their meshes is drawn a second time into a mask the size of the screen, against
+//    the scene's depth buffer: red where a wall hides it, green where it is seen, blue for
+//    what the person is (civilian, armed, target). 47 goes into its alpha, so that nobody behind
+//    him is drawn over him.
+//  - At the first copy the engine makes of its scene, a full-screen pass turns the picture
+//    grey and draws the people from the mask: an outline round each of them, a faint fill
+//    behind the walls, red for the targets. The HUD, drawn later, keeps its colours.
 //
-//  - an actor the engine draws: each of his skinned meshes (ZRenderObjectInstance-
-//    StandardMeshWeightedD3D::Draw) is drawn a second time, in one flat colour, where the
-//    depth buffer says it is hidden, and faintly where it is seen;
-//  - an actor it does not draw: a silhouette is drawn by the overlay at his place, as far
-//    as [Instinct] range.
-//
-// Only the draws into the scene's own target count (the target the engine copies first in
-// each frame): the same meshes are drawn into a second target of the screen's size, for an
-// effect, and colouring that one would leak the colour elsewhere.
+// Its sound (assets/sounds/instinct.wav, built into the DLL) plays when it starts, and
+// backwards when it ends, from where the first one had got to.
 #pragma once
+#include "Fxaa.h"
 #include <d3d9.h>
-#include <vector>
 
 namespace Instinct
 {
     bool Install();
 
-    // Once per frame, on the game's thread, before the overlay: the button, the fade, the
-    // list of actors.
+    // Once per frame, on the game's thread: the button, the fade, the sound, the actors in range.
     void Frame();
 
-    // Device::StretchRect: the first copy of a frame comes from the scene's target.
-    void SceneCopied(IDirect3DSurface9* source);
+    // Device::StretchRect, after FXAA: the first copy of a frame comes from the scene's
+    // target, which then gets the full-screen pass.
+    void BeforeCopy(IDirect3DDevice9* device, IDirect3DSurface9* source, unsigned long long frame,
+                    const Fxaa::Originals& originals);
+    void BeforeReset(); // releases what lives in video memory
 
-    // True while an actor's mesh is being drawn and has to be coloured.
+    // True while an actor's mesh is being drawn and goes into the mask.
     bool Tinting();
 
     using FnDrawIndexed = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT);
-    // After the game's own DrawIndexedPrimitive of a mesh to colour: the same geometry again,
-    // through Requiem's flat-colour pixel shader.
+    // After the game's own DrawIndexedPrimitive of such a mesh: the same geometry again, into
+    // the mask.
     void AfterDraw(IDirect3DDevice9* device, FnDrawIndexed draw, D3DPRIMITIVETYPE type, INT base, UINT minIndex,
                    UINT vertices, UINT start, UINT count);
 
     // 0 (off) to 1 (fully on): the fade in and out of the button.
     float Strength();
-
-    // The actors the engine did not draw in the last frame, within range: drawn by the overlay.
-    struct Figure
-    {
-        float pos[3];      // feet
-        float colour[4];
-        float distance;    // metres
-    };
-    std::vector<Figure> Unseen();
 }

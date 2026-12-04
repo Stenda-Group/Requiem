@@ -12,6 +12,7 @@
 #include "Missions.h"
 #include "Movement.h"
 #include "Instinct.h"
+#include "Muffle.h"
 #include "Player.h"
 #include "Actors.h"
 #include "FreeCam.h"
@@ -108,6 +109,7 @@ extern "C" __declspec(dllexport) void __cdecl RequiemStart()
     Missions::Install();
     Movement::Install();
     Instinct::Install();
+    Muffle::Install();
     Actors::Install();
     FreeCam::Install();
     Videos::Install();

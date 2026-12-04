@@ -43,4 +43,6 @@ namespace Display
     // Scales of the world view's projection (1 / tan of the horizontal and vertical half
     // angles), Hor+ included; false before the first frame of a level.
     bool Projection(float& sx, float& sy);
+    // The camera space (ZCameraSpace) whose clip planes were set last: the view being drawn.
+    const uint8_t* LastCameraSpace();
 }

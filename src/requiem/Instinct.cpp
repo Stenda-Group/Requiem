@@ -1,5 +1,6 @@
 #include "Instinct.h"
 #include "Actors.h"
+#include "Display.h"
 #include "Gamepad.h"
 #include "Input.h"
 #include "Log.h"
@@ -8,40 +9,77 @@
 #include "Player.h"
 #include "Render.h"
 #include "Settings.h"
+#include "Sound.h"
 
 #include <MinHook.h>
 #include <d3dcompiler.h>
 #include <windows.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace
 {
+    // ---------------------------------------------------------------- the engine's objects
+
     // ZRenderObjectInstance: m_pBaseGeom (+0x8), the geometry the mesh belongs to.
     constexpr uint32_t INSTANCE_GEOM = 0x8;
     constexpr uint32_t GEOM_PARENT = 0x50; // ZBaseGeom::m_pParent
-    // An actor's meshes hang right under his group (depth 1); a few levels are allowed for
-    // what hangs on a bone.
+    // An actor's meshes hang right under his group (depth 1); what he holds a little deeper.
     constexpr int MAX_DEPTH = 4;
-    // The skinned meshes (actors), and the slot of Draw(ZRenderContext*) in their table.
-    constexpr const char* WEIGHTED = "ZRenderObjectInstanceStandardMeshWeightedD3D";
+    // The mesh classes an actor is made of, and the slot of Draw(ZRenderContext*) in their table.
+    const char* const CLASSES[] = {
+        "ZRenderObjectInstanceStandardMeshWeightedD3D", // his body and clothes, on his bones
+        "ZRenderObjectInstanceStandardMeshRigidD3D",    // what hangs on a bone
+        "ZRenderObjectInstanceStandardMeshD3D",
+    };
+    constexpr int CLASS_COUNT = int(sizeof(CLASSES) / sizeof(CLASSES[0]));
     constexpr int SLOT_DRAW = 1;
 
-    constexpr float FADE_IN = 0.12f;  // seconds
-    constexpr float FADE_OUT = 0.25f;
-    constexpr float HIDDEN_ALPHA = 0.70f; // the parts behind a wall
-    constexpr float SEEN_ALPHA = 0.20f;   // the parts in sight: a tint only
-
-    // Civilians (and animals, and VIPs, who are not targets), the armed (guards, police),
-    // the targets.
-    constexpr float COLOURS[3][3] = {
-        {0.80f, 0.86f, 0.95f},
-        {1.00f, 0.72f, 0.20f},
-        {0.95f, 0.16f, 0.14f},
+    // ZVolumeList, given to ZRenderDraw::CreateRenderEntries: the geometries the camera may
+    // draw, in groups (one per visible room, others for what is always drawn).
+    constexpr uint32_t LIST_GROUP_COUNT = 0x0;
+    constexpr uint32_t LIST_GROUPS = 0x4;        // ZVolumeGroup[0x400] {group, index, count}
+    constexpr uint32_t LIST_VOLUMES = 0x3004;    // ZBaseGeomVolume*[0x800]
+    constexpr uint32_t LIST_COUNT = 0x5884;
+    constexpr uint32_t MAX_GROUPS = 0x400;
+    constexpr uint32_t MAX_VOLUMES = 0x800;
+    constexpr uint32_t SPACE_MAIN = 0x141;       // ZCameraSpace::m_bIsMain
+    // ZBaseGeomVolume, as the engine fills it for an actor in a visible room (measured in M01):
+    // his root matrix (GetActorRootTM), a box round his body, and his room's lighting.
+    struct Volume
+    {
+        float root[12];   // 3x3 then position
+        float centre[3];  // 92 cm above the feet
+        float size[3];    // 92.6 cm each way
+        float radius;     // 161.3 cm
+        const void* geom; // the actor's own geometry, the one with the bones
+        void* environment;
     };
+    static_assert(sizeof(Volume) == 0x54, "ZBaseGeomVolume");
+    constexpr float BODY_CENTRE = 92.4f, BODY_SIZE = 92.6f, BODY_RADIUS = 161.3f;
+    constexpr uint32_t MAX_ADDED = 96;
+
+    // ---------------------------------------------------------------- the look
+
+    constexpr float FADE_IN = 0.15f; // seconds
+    constexpr float FADE_OUT = 0.30f;
+    // Civilians (and VIPs, who are not targets, and animals), the armed, the targets: the
+    // outline's colour, and the value written into the mask's blue.
+    constexpr float COLOURS[3][4] = {
+        {0.92f, 0.94f, 0.97f, 1.f},
+        {1.00f, 0.80f, 0.42f, 1.f},
+        {0.92f, 0.10f, 0.10f, 1.f},
+    };
+    constexpr float FAMILY_CODE[3] = {0.33f, 0.66f, 1.f};
+    // 47 himself goes into the mask's alpha only: nothing is drawn over him.
+    constexpr int HITMAN = 3;
+    constexpr float HITMAN_CODE = 2.f;
     int Family(int kind)
     {
         switch (Actors::Kind(kind))
@@ -57,38 +95,257 @@ namespace
         }
     }
 
-    using FnDraw = void(__fastcall*)(void* self, void* edx, void* context);
-    FnDraw o_Draw = nullptr;
+    // ---------------------------------------------------------------- state
 
-    std::vector<Actors::Group> g_groups;
-    std::vector<const void*> g_drawing; // the actors' groups drawn in this frame
-    std::vector<const void*> g_drawn;   // ... and in the last one
-    std::vector<const void*> g_tinted;  // the meshes already coloured in this frame
-    IDirect3DSurface9* g_scene = nullptr; // compared only, never used: no reference kept
+    struct Lit
+    {
+        const void* group = nullptr; // his meshes hang under it
+        const void* base = nullptr;
+        int family = 0;
+        float mat[9] = {}, pos[3] = {};
+    };
+    std::vector<Lit> g_lit; // the living actors within range, read once per frame
+    std::unordered_map<const void*, void*> g_environments; // each actor's room lighting, last seen
+    Volume g_added[MAX_ADDED];
+
+    IDirect3DSurface9* g_scene = nullptr; // compared only: no reference kept
     unsigned long long g_sceneFrame = ~0ull;
-    const float* g_tint = nullptr;        // the colour of the mesh being drawn
-    float g_colours[3][4] = {};
+    float g_tint = -1.f; // the family code of the mesh being drawn, -1 when none
     float g_strength = 0.f;
     bool g_held = false;
     LARGE_INTEGER g_last{}, g_frequency{};
 
     IDirect3DDevice9* g_device = nullptr;
-    IDirect3DPixelShader9* g_pixel = nullptr;
+    IDirect3DPixelShader9* g_flat = nullptr;    // mask: one colour
+    IDirect3DPixelShader9* g_cutout = nullptr;  // mask: one colour, the texture's alpha (hair)
+    IDirect3DPixelShader9* g_finish = nullptr;  // the full-screen pass
+    IDirect3DVertexShader9* g_quad = nullptr;
+    IDirect3DTexture9* g_mask = nullptr;
+    IDirect3DSurface9* g_maskSurface = nullptr;
+    IDirect3DTexture9* g_copy = nullptr;        // the scene, read by the full-screen pass
+    IDirect3DSurface9* g_copySurface = nullptr;
+    IDirect3DStateBlock9* g_state = nullptr;
+    UINT g_width = 0, g_height = 0;
+    D3DFORMAT g_format = D3DFMT_UNKNOWN;
+    unsigned long long g_maskFrame = ~0ull;
     bool g_failed = false;
 
-    constexpr char PIXEL_SHADER[] = "float4 colour : register(c0);\n"
-                                    "float4 main() : COLOR { return colour; }\n";
+    Sound::Clip g_soundIn, g_soundOut;
+    Sound::Voice* g_voice = nullptr; // made on the game's thread, never freed (no thread at unload)
 
-    const Actors::Group* OwnerOf(void* instance)
+    template <typename T>
+    void Free(T*& p)
+    {
+        if (p)
+            p->Release();
+        p = nullptr;
+    }
+
+    // ---------------------------------------------------------------- shaders
+
+    constexpr char FLAT_SHADER[] = R"(
+float4 colour : register(c0);
+float4 main() : COLOR { return colour; }
+)";
+
+    constexpr char CUTOUT_SHADER[] = R"(
+float4 colour : register(c0);
+sampler2D diffuse : register(s0);
+float4 main(float2 uv : TEXCOORD0) : COLOR { return float4(colour.rgb, tex2D(diffuse, uv).a); }
+)";
+
+    constexpr char QUAD_SHADER[] = R"(
+float4 halfPixel : register(c0); // -1/width, 1/height: D3D9 pixel centres
+struct Out { float4 position : POSITION; float2 uv : TEXCOORD0; };
+Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
+{
+    Out o;
+    o.position = float4(position.xy + halfPixel.xy, 0, 1);
+    o.uv = uv;
+    return o;
+}
+)";
+
+    // The mask: red = hidden by something, green = seen, blue = what the person is, alpha = 47
+// (in front of everything: nothing is drawn over him).
+    constexpr char FINISH_SHADER[] = R"(
+sampler2D scene : register(s0);
+sampler2D mask : register(s1);
+float4 texel : register(c0);  // 1/width, 1/height, outline width in pixels, strength
+float4 civil : register(c1);
+float4 armed : register(c2);
+float4 target : register(c3);
+
+float3 Colour(float code) { return code > 0.83 ? target.rgb : code > 0.5 ? armed.rgb : civil.rgb; }
+
+float4 main(float2 uv : TEXCOORD0) : COLOR
+{
+    float s = texel.w;
+    float3 c = tex2Dlod(scene, float4(uv, 0, 0)).rgb;
+    float4 m = tex2Dlod(mask, float4(uv, 0, 0));
+    float lum = dot(c, float3(0.299, 0.587, 0.114));
+    float3 grey = lerp(c, lum.xxx * 0.78, 0.92 * s);
+
+    // The outline lies just outside each silhouette: the most coverage around the pixel,
+    // less its own.
+    float inside = max(m.r, m.g);
+    float around = 0;
+    float code = m.b;
+    [unroll] for (int i = 0; i < 16; i++)
+    {
+        float a = i * (6.2831853 / 16);
+        float r = fmod(i, 2) > 0.5 ? texel.z : texel.z * 0.5;
+        float4 n = tex2Dlod(mask, float4(uv + float2(cos(a), sin(a)) * r * texel.xy, 0, 0));
+        around = max(around, max(n.r, n.g));
+        code = max(code, n.b);
+    }
+    float edge = saturate(around - inside);
+    float3 colour = Colour(code);
+
+    float3 result = grey;
+    if (m.a > 0.5)
+        return float4(grey, 1);
+    if (inside > 0.01)
+    {
+        if (m.b > 0.83)
+            result = lerp(grey, colour * (0.30 + lum * 1.5), 0.85 * s);         // a target: red
+        else if (m.g > 0.5)
+            result = lerp(grey, grey * 0.88 + colour * 0.12, s);               // seen: lifted
+        else
+            result = lerp(grey, grey * 0.40 + colour * 0.10, s);               // behind a wall
+    }
+    result = lerp(result, colour, edge * s);
+    return float4(result, 1);
+}
+)";
+
+    using FnCompile = HRESULT(WINAPI*)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*, LPCSTR, LPCSTR,
+                                       UINT, UINT, ID3DBlob**, ID3DBlob**);
+
+    ID3DBlob* Compile(const char* source, const char* profile)
+    {
+        static FnCompile compile = nullptr;
+        if (!compile)
+        {
+            HMODULE dll = LoadLibraryW(L"d3dcompiler_47.dll");
+            compile = dll ? reinterpret_cast<FnCompile>(GetProcAddress(dll, "D3DCompile")) : nullptr;
+            if (!compile)
+            {
+                Log::Write("Instinct: d3dcompiler_47.dll not found");
+                return nullptr;
+            }
+        }
+        ID3DBlob *code = nullptr, *errors = nullptr;
+        const HRESULT hr = compile(source, strlen(source), "Instinct", nullptr, nullptr, "main", profile,
+                                   D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+        if (FAILED(hr))
+            Log::Write("Instinct: %s shader not compiled (0x%08lX) %s", profile, hr,
+                       errors ? static_cast<const char*>(errors->GetBufferPointer()) : "");
+        Free(errors);
+        return SUCCEEDED(hr) ? code : nullptr;
+    }
+
+    bool PixelShader(IDirect3DDevice9* device, const char* source, const char* profile, IDirect3DPixelShader9** out)
+    {
+        ID3DBlob* code = Compile(source, profile);
+        const bool ok =
+            code && SUCCEEDED(device->CreatePixelShader(static_cast<const DWORD*>(code->GetBufferPointer()), out));
+        Free(code);
+        return ok;
+    }
+
+    // Shaders and the mask, made on the device that draws, as large as the scene.
+    bool Prepare(IDirect3DDevice9* device)
+    {
+        if (device != g_device)
+        {
+            // A new device: what was made on the old one went with it.
+            g_flat = g_cutout = g_finish = nullptr;
+            g_quad = nullptr;
+            g_mask = g_copy = nullptr;
+            g_maskSurface = g_copySurface = nullptr;
+            g_state = nullptr;
+            g_failed = false;
+            g_device = device;
+        }
+        if (g_failed || !g_scene)
+            return false;
+        if (!g_flat)
+        {
+            ID3DBlob* vs = Compile(QUAD_SHADER, "vs_3_0");
+            const bool ok = PixelShader(device, FLAT_SHADER, "ps_2_0", &g_flat) &&
+                            PixelShader(device, CUTOUT_SHADER, "ps_2_0", &g_cutout) &&
+                            PixelShader(device, FINISH_SHADER, "ps_3_0", &g_finish) && vs &&
+                            SUCCEEDED(device->CreateVertexShader(static_cast<const DWORD*>(vs->GetBufferPointer()), &g_quad));
+            Free(vs);
+            if (!ok)
+            {
+                Free(g_flat);
+                Free(g_cutout);
+                Free(g_finish);
+                Free(g_quad);
+                g_failed = true;
+                return false;
+            }
+            Log::Write("Instinct ready");
+        }
+        D3DSURFACE_DESC desc{};
+        if (FAILED(g_scene->GetDesc(&desc)))
+            return false;
+        if (g_mask && (g_width != desc.Width || g_height != desc.Height || g_format != desc.Format))
+        {
+            Free(g_maskSurface);
+            Free(g_mask);
+            Free(g_copySurface);
+            Free(g_copy);
+        }
+        if (!g_mask)
+        {
+            if (FAILED(device->CreateTexture(desc.Width, desc.Height, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8,
+                                             D3DPOOL_DEFAULT, &g_mask, nullptr)) ||
+                FAILED(g_mask->GetSurfaceLevel(0, &g_maskSurface)) ||
+                FAILED(device->CreateTexture(desc.Width, desc.Height, 1, D3DUSAGE_RENDERTARGET, desc.Format,
+                                             D3DPOOL_DEFAULT, &g_copy, nullptr)) ||
+                FAILED(g_copy->GetSurfaceLevel(0, &g_copySurface)))
+            {
+                Free(g_maskSurface);
+                Free(g_mask);
+                Free(g_copySurface);
+                Free(g_copy);
+                return false;
+            }
+            g_width = desc.Width;
+            g_height = desc.Height;
+            g_format = desc.Format;
+        }
+        if (!g_state && FAILED(device->CreateStateBlock(D3DSBT_ALL, &g_state)))
+            return false;
+        return true;
+    }
+
+    // The mask starts empty in each frame.
+    void ClearMask(IDirect3DDevice9* device)
+    {
+        const unsigned long long frame = Render::Get().frames;
+        if (g_maskFrame != frame && g_maskSurface)
+        {
+            device->ColorFill(g_maskSurface, nullptr, 0);
+            g_maskFrame = frame;
+        }
+    }
+
+    // ---------------------------------------------------------------- the meshes
+
+    const Lit* OwnerOf(void* instance)
     {
         __try
         {
             const uint8_t* geom = *reinterpret_cast<uint8_t* const*>(static_cast<uint8_t*>(instance) + INSTANCE_GEOM);
             for (int depth = 0; geom && depth < MAX_DEPTH; ++depth)
             {
-                for (const Actors::Group& g : g_groups)
-                    if (g.geom == geom)
-                        return &g;
+                for (const Lit& l : g_lit)
+                    if (l.group == geom)
+                        return &l;
                 geom = *reinterpret_cast<uint8_t* const*>(geom + GEOM_PARENT);
             }
         }
@@ -109,94 +366,173 @@ namespace
         return target == g_scene;
     }
 
-    template <typename T>
-    void Add(std::vector<T>& list, T value)
-    {
-        if (std::find(list.begin(), list.end(), value) == list.end())
-            list.push_back(value);
-    }
+    using FnDraw = void(__fastcall*)(void* self, void* edx, void* context);
+    FnDraw o_Draw[CLASS_COUNT] = {};
 
-    template <typename T>
-    bool Has(const std::vector<T>& list, T value)
-    {
-        return std::find(list.begin(), list.end(), value) != list.end();
-    }
-
+    template <int I>
     void __fastcall h_Draw(void* self, void* edx, void* context)
     {
-        if (g_groups.empty() || !IntoScene(Render::Get().device))
-            return o_Draw(self, edx, context);
-        const Actors::Group* owner = OwnerOf(self);
+        if (g_strength <= 0.f || g_lit.empty() || !IntoScene(Render::Get().device))
+            return o_Draw[I](self, edx, context);
+        const Lit* owner = OwnerOf(self);
         if (!owner)
-            return o_Draw(self, edx, context);
-        Add(g_drawing, owner->geom);
-        if (g_strength > 0.f && owner->state != int(Actors::State::Dead) && !Has<const void*>(g_tinted, self))
-        {
-            g_tinted.push_back(self);
-            g_tint = g_colours[Family(owner->kind)];
-        }
-        o_Draw(self, edx, context);
-        g_tint = nullptr;
+            return o_Draw[I](self, edx, context);
+        g_tint = owner->family == HITMAN ? HITMAN_CODE : FAMILY_CODE[owner->family];
+        o_Draw[I](self, edx, context);
+        g_tint = -1.f;
     }
 
-    using FnCompile = HRESULT(WINAPI*)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*, LPCSTR, LPCSTR,
-                                       UINT, UINT, ID3DBlob**, ID3DBlob**);
-
-    bool Prepare(IDirect3DDevice9* device)
+    template <int... I>
+    constexpr auto Detours(std::integer_sequence<int, I...>)
     {
-        if (device != g_device)
+        return std::array<void*, sizeof...(I)>{reinterpret_cast<void*>(&h_Draw<I>)...};
+    }
+
+    // ---------------------------------------------------------------- the actors out of view
+
+    using FnCreate = uint32_t(__fastcall*)(void* self, void* edx, void** entries, uint32_t max, uint8_t* list,
+                                           void* lists, void* observer, float* vObserver, float lodScale);
+    FnCreate o_Create = nullptr;
+    const void* g_cameraTable = nullptr; // ZRenderEntryCameraD3D's vtable
+
+    // Adds the actors in range the camera does not already draw. One never seen yet is lit as
+    // 47 is (without a room's lighting he would be drawn black).
+    void AddActors(uint8_t* list)
+    {
+        uint32_t& count = *reinterpret_cast<uint32_t*>(list + LIST_COUNT);
+        uint32_t& groups = *reinterpret_cast<uint32_t*>(list + LIST_GROUP_COUNT);
+        auto** volumes = reinterpret_cast<Volume**>(list + LIST_VOLUMES);
+        if (count >= MAX_VOLUMES || groups >= MAX_GROUPS)
+            return;
+        // The lighting of the room each visible actor stands in, kept for when he is not; and
+        // those already there are left to the engine.
+        static std::vector<const void*> seen;
+        seen.clear();
+        for (uint32_t i = 0; i < count; ++i)
+            if (const Volume* v = volumes[i])
+                for (const Lit& l : g_lit)
+                    if (v->geom == l.base)
+                    {
+                        g_environments[l.base] = v->environment;
+                        seen.push_back(l.base);
+                    }
+        void* hitman = nullptr;
+        for (const Lit& l : g_lit)
+            if (l.family == HITMAN)
+            {
+                const auto known = g_environments.find(l.base);
+                hitman = known != g_environments.end() ? known->second : nullptr;
+            }
+        uint32_t added = 0;
+        for (const Lit& l : g_lit)
         {
-            // A new device: the shader made on the old one went with it.
-            g_pixel = nullptr;
-            g_failed = false;
-            g_device = device;
+            if (l.family == HITMAN || std::find(seen.begin(), seen.end(), l.base) != seen.end())
+                continue;
+            if (added >= MAX_ADDED || count + added >= MAX_VOLUMES)
+                break;
+            Volume& v = g_added[added];
+            std::memcpy(v.root, l.mat, sizeof(l.mat));
+            std::memcpy(v.root + 9, l.pos, sizeof(l.pos));
+            v.centre[0] = l.pos[0];
+            v.centre[1] = l.pos[1] + BODY_CENTRE;
+            v.centre[2] = l.pos[2];
+            v.size[0] = v.size[1] = v.size[2] = BODY_SIZE;
+            v.radius = BODY_RADIUS;
+            v.geom = l.base;
+            const auto known = g_environments.find(l.base);
+            v.environment = known != g_environments.end() ? known->second : hitman;
+            volumes[count + added] = &v;
+            ++added;
         }
-        if (g_pixel || g_failed)
-            return g_pixel != nullptr;
-        g_failed = true;
-        HMODULE dll = LoadLibraryW(L"d3dcompiler_47.dll");
-        auto compile = dll ? reinterpret_cast<FnCompile>(GetProcAddress(dll, "D3DCompile")) : nullptr;
-        if (!compile)
+        static DWORD reported = 0;
+        if (GetTickCount() - reported > 5000)
         {
-            Log::Write("Instinct: d3dcompiler_47.dll not found");
-            return false;
+            reported = GetTickCount();
+            Log::Write("Instinct: %u actor(s) in range added to the camera's %u volumes", added, count);
         }
-        ID3DBlob *code = nullptr, *errors = nullptr;
-        const HRESULT hr = compile(PIXEL_SHADER, sizeof(PIXEL_SHADER) - 1, "Instinct", nullptr, nullptr, "main",
-                                   "ps_2_0", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
-        if (SUCCEEDED(hr) &&
-            SUCCEEDED(device->CreatePixelShader(static_cast<const DWORD*>(code->GetBufferPointer()), &g_pixel)))
+        if (!added)
+            return;
+        // A group of its own, as the engine does for what a camera always draws.
+        uint32_t* group = reinterpret_cast<uint32_t*>(list + LIST_GROUPS + 12 * groups);
+        group[0] = 0;
+        group[1] = count;
+        group[2] = added;
+        ++groups;
+        count += added;
+    }
+
+    uint32_t __fastcall h_Create(void* self, void* edx, void** entries, uint32_t max, uint8_t* list, void* lists,
+                                 void* observer, float* vObserver, float lodScale)
+    {
+        // Two cameras go through here: the world's, and the one of the UI windows (45°, at the
+        // origin), drawn after the picture has turned grey. Only the world's is the main one.
+        const uint8_t* space = Display::LastCameraSpace();
+        if (g_strength > 0.f && !g_lit.empty() && observer && list && *static_cast<void**>(observer) == g_cameraTable &&
+            space && space[SPACE_MAIN])
         {
-            g_failed = false;
-            Log::Write("Instinct ready");
+            __try
+            {
+                AddActors(list);
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+                Log::Write("Instinct: AddActors faulted");
+            }
         }
-        else
-            Log::Write("Instinct: shader not made (0x%08lX) %s", hr,
-                       errors ? static_cast<const char*>(errors->GetBufferPointer()) : "");
-        if (code)
-            code->Release();
-        if (errors)
-            errors->Release();
-        return g_pixel != nullptr;
+        return o_Create(self, edx, entries, max, list, lists, observer, vObserver, lodScale);
+    }
+
+    bool Hook(const void* target, void* detour, void** original, const char* name)
+    {
+        MH_STATUS s = MH_CreateHook(const_cast<void*>(target), detour, original);
+        if (s == MH_OK)
+            s = MH_EnableHook(const_cast<void*>(target));
+        Log::Write("Hook %-34s %s (%s)", name, s == MH_OK ? "installed" : "FAILED", MH_StatusToString(s));
+        return s == MH_OK;
+    }
+
+    // ---------------------------------------------------------------- the sound
+
+    void Announce(bool starting)
+    {
+        if (g_soundIn.samples.empty())
+            return;
+        if (!g_voice)
+            g_voice = new Sound::Voice();
+        const Sound::Clip& clip = starting ? g_soundIn : g_soundOut;
+        // Cut short, the sound turns back from where it had got to.
+        const size_t frames = clip.Frames();
+        const size_t from = g_voice->Playing() ? frames - (std::min)(frames, g_voice->Position()) : 0;
+        g_voice->Play(&clip, from, Config::Get().instinctVolume);
     }
 }
 
 bool Instinct::Install()
 {
     QueryPerformanceFrequency(&g_frequency);
-    void* const* table = Pattern::Vtable(Pattern::GameImage(), WEIGHTED);
-    if (!table)
+    const Pattern::Region image = Pattern::GameImage();
+    const auto detours = Detours(std::make_integer_sequence<int, CLASS_COUNT>{});
+    int meshes = 0;
+    for (int i = 0; i < CLASS_COUNT; ++i)
+        if (void* const* table = Pattern::Vtable(image, CLASSES[i]))
+            meshes += Hook(table[SLOT_DRAW], detours[i], reinterpret_cast<void**>(&o_Draw[i]), CLASSES[i] + 21);
+
+    g_cameraTable = Pattern::Vtable(image, "ZRenderEntryCameraD3D");
+    // mov eax, 2010h / call _chkstk / push ebx / mov ebx, [esp+2020h] (the volume list) /
+    // mov edx, [ebx+5884h] (its count) / push ebp / xor ebp, ebp / cmp edx, ebp
+    const uint8_t* create = Pattern::Find(image,
+        "B8 10 20 00 00 E8 ?? ?? ?? ?? 53 8B 9C 24 20 20 00 00 8B 93 84 58 00 00 55 33 ED 3B D5",
+        "ZRenderDraw::CreateRenderEntries");
+    if (g_cameraTable && create)
+        Hook(create, reinterpret_cast<void*>(&h_Create), reinterpret_cast<void**>(&o_Create),
+             "ZRenderDraw::CreateRenderEntries");
+
+    if (Sound::FromResource(101, g_soundIn))
     {
-        Log::Write("Instinct: %s not found", WEIGHTED);
-        return false;
+        g_soundOut = Sound::Reversed(g_soundIn);
+        Log::Write("Instinct: sound of %.2f s", g_soundIn.Seconds());
     }
-    void* draw = table[SLOT_DRAW];
-    MH_STATUS s = MH_CreateHook(draw, reinterpret_cast<void*>(&h_Draw), reinterpret_cast<void**>(&o_Draw));
-    if (s == MH_OK)
-        s = MH_EnableHook(draw);
-    Log::Write("Hook %-34s %s (%s)", "MeshWeighted::Draw (Instinct)", s == MH_OK ? "installed" : "FAILED",
-               MH_StatusToString(s));
-    return s == MH_OK;
+    return meshes > 0;
 }
 
 void Instinct::Frame()
@@ -215,60 +551,76 @@ void Instinct::Frame()
     {
         g_held = held;
         Log::Write("Instinct %s", held ? "on" : "off");
+        Announce(held);
     }
     g_strength = std::clamp(g_strength + (held ? dt / FADE_IN : -dt / FADE_OUT), 0.f, 1.f);
-    for (int f = 0; f < 3; ++f)
-    {
-        std::memcpy(g_colours[f], COLOURS[f], sizeof(COLOURS[f]));
-        g_colours[f][3] = g_strength;
-    }
 
-    g_drawn.swap(g_drawing);
-    g_drawing.clear();
-    g_tinted.clear();
-    g_groups.clear();
+    g_lit.clear();
     if (!mission)
-        return;
-    g_groups = Actors::Groups();
-    void* hitman = Player::HitmanObject();
-    g_groups.erase(std::remove_if(g_groups.begin(), g_groups.end(),
-                                  [hitman](const Actors::Group& g) { return g.actor == hitman || !g.geom; }),
-                   g_groups.end());
-}
-
-void Instinct::SceneCopied(IDirect3DSurface9* source)
-{
-    const unsigned long long frame = Render::Get().frames;
-    if (frame == g_sceneFrame)
-        return;
-    g_sceneFrame = frame;
-    if (source != g_scene)
     {
-        g_scene = source;
-        Log::Write("Instinct: scene target %p", static_cast<void*>(source));
+        g_environments.clear();
+        return;
+    }
+    if (g_strength <= 0.f)
+        return;
+    float mat[9], pos[3], half = 0.f;
+    if (!Player::HitmanPlacement(mat, pos, &half))
+        return;
+    pos[1] -= half;
+    const float range = s.instinctRange * 100.f; // metres -> centimetres
+    // 47 first: he is not one of the actors the engine counts, but built like them. His meshes
+    // go into the mask too, so that nobody behind him is drawn over him.
+    void* hitman = Player::HitmanObject();
+    Actors::Group him;
+    if (Actors::GroupOf(hitman, him) && him.geom && him.base)
+    {
+        Lit me;
+        me.group = him.geom;
+        me.base = him.base;
+        me.family = HITMAN;
+        g_lit.push_back(me);
+    }
+    for (const Actors::Group& g : Actors::Groups())
+    {
+        if (!g.geom || !g.base || g.actor == hitman)
+            continue;
+        if (g.state == int(Actors::State::Dead))
+            continue;
+        const float dx = g.pos[0] - pos[0], dy = g.pos[1] - pos[1], dz = g.pos[2] - pos[2];
+        if (dx * dx + dy * dy + dz * dz > range * range)
+            continue;
+        Lit l;
+        l.group = g.geom;
+        l.base = g.base;
+        l.family = Family(g.kind);
+        std::memcpy(l.mat, g.mat, sizeof(l.mat));
+        std::memcpy(l.pos, g.pos, sizeof(l.pos));
+        g_lit.push_back(l);
     }
 }
 
 bool Instinct::Tinting()
 {
-    return g_tint != nullptr;
+    return g_tint >= 0.f;
 }
 
 void Instinct::AfterDraw(IDirect3DDevice9* d, FnDrawIndexed draw, D3DPRIMITIVETYPE type, INT base, UINT minIndex,
                          UINT vertices, UINT start, UINT count)
 {
+    if (!Prepare(d))
+        return;
+    ClearMask(d);
+
     DWORD blend = FALSE, test = FALSE;
     d->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
     d->GetRenderState(D3DRS_ALPHATESTENABLE, &test);
-    if (blend || test)
-        return; // hair, eyelashes: their shape is in their texture's alpha, flat they would be cards
-    if (!Prepare(d))
-        return;
+    const bool hitman = g_tint > 1.5f;
+    const bool cutout = (blend || test) && !hitman; // hair, eyelashes: their shape is in their texture's alpha
 
-    const D3DRENDERSTATETYPE STATES[] = {D3DRS_ZFUNC,        D3DRS_ZWRITEENABLE,     D3DRS_SRCBLEND,
-                                         D3DRS_DESTBLEND,    D3DRS_BLENDOP,          D3DRS_FOGENABLE,
-                                         D3DRS_STENCILENABLE, D3DRS_COLORWRITEENABLE, D3DRS_SEPARATEALPHABLENDENABLE,
-                                         D3DRS_SRGBWRITEENABLE};
+    const D3DRENDERSTATETYPE STATES[] = {
+        D3DRS_ZFUNC,           D3DRS_ZWRITEENABLE,   D3DRS_ALPHABLENDENABLE, D3DRS_ALPHATESTENABLE,
+        D3DRS_ALPHAREF,        D3DRS_ALPHAFUNC,      D3DRS_FOGENABLE,        D3DRS_STENCILENABLE,
+        D3DRS_COLORWRITEENABLE, D3DRS_SRGBWRITEENABLE};
     constexpr int N = int(sizeof(STATES) / sizeof(STATES[0]));
     DWORD saved[N] = {};
     for (int i = 0; i < N; ++i)
@@ -277,65 +629,143 @@ void Instinct::AfterDraw(IDirect3DDevice9* d, FnDrawIndexed draw, D3DPRIMITIVETY
     d->GetPixelShader(&shader);
     float constant[4] = {};
     d->GetPixelShaderConstantF(0, constant, 1);
+    IDirect3DSurface9 *target = nullptr, *second = nullptr;
+    d->GetRenderTarget(0, &target);
+    d->GetRenderTarget(1, &second);
+    D3DVIEWPORT9 viewport{};
+    d->GetViewport(&viewport);
 
-    d->SetPixelShader(g_pixel);
+    d->SetRenderTarget(0, g_maskSurface);
+    if (second)
+        d->SetRenderTarget(1, nullptr);
+    d->SetViewport(&viewport); // SetRenderTarget resets it
+    d->SetPixelShader(cutout ? g_cutout : g_flat);
     d->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
-    d->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
-    d->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
-    d->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
-    d->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
-    d->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+    d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
     d->SetRenderState(D3DRS_FOGENABLE, FALSE);
     d->SetRenderState(D3DRS_STENCILENABLE, FALSE);
     d->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
-    d->SetRenderState(D3DRS_COLORWRITEENABLE, 7); // the scene's alpha is left alone
-
-    float colour[4] = {g_tint[0], g_tint[1], g_tint[2], g_tint[3] * HIDDEN_ALPHA};
+    d->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    if (cutout)
+    {
+        d->SetRenderState(D3DRS_ALPHATESTENABLE, TRUE);
+        d->SetRenderState(D3DRS_ALPHAREF, 0x60);
+        d->SetRenderState(D3DRS_ALPHAFUNC, D3DCMP_GREATER);
+    }
+    const float colour[4] = {1.f, 1.f, g_tint, 1.f};
     d->SetPixelShaderConstantF(0, colour, 1);
-    d->SetRenderState(D3DRS_ZFUNC, D3DCMP_GREATER);
-    draw(d, type, base, minIndex, vertices, start, count);
-    colour[3] = g_tint[3] * SEEN_ALPHA;
-    d->SetPixelShaderConstantF(0, colour, 1);
-    d->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
-    draw(d, type, base, minIndex, vertices, start, count);
+    if (hitman)
+    {
+        // 47 where he is seen: alpha.
+        d->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_ALPHA);
+        d->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+        draw(d, type, base, minIndex, vertices, start, count);
+    }
+    else
+    {
+        // Where something stands in front: red. Where it is seen: green. Both carry the family.
+        d->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_BLUE);
+        d->SetRenderState(D3DRS_ZFUNC, D3DCMP_GREATER);
+        draw(d, type, base, minIndex, vertices, start, count);
+        d->SetRenderState(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE);
+        d->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+        draw(d, type, base, minIndex, vertices, start, count);
+    }
 
+    d->SetRenderTarget(0, target);
+    if (second)
+        d->SetRenderTarget(1, second);
+    d->SetViewport(&viewport);
     for (int i = 0; i < N; ++i)
         d->SetRenderState(STATES[i], saved[i]);
-    d->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
     d->SetPixelShaderConstantF(0, constant, 1);
     d->SetPixelShader(shader);
-    if (shader)
-        shader->Release();
+    Free(shader);
+    Free(target);
+    Free(second);
+}
+
+void Instinct::BeforeCopy(IDirect3DDevice9* device, IDirect3DSurface9* source, unsigned long long frame,
+                          const Fxaa::Originals& o)
+{
+    if (frame == g_sceneFrame)
+        return;
+    g_sceneFrame = frame;
+    if (source != g_scene)
+    {
+        g_scene = source;
+        Log::Write("Instinct: scene target %p", static_cast<void*>(source));
+    }
+    if (g_strength <= 0.f || !source || !Player::InMission() || !Prepare(device))
+        return;
+    ClearMask(device); // nobody drawn this frame: an empty mask, the grey only
+    if (FAILED(o.StretchRect(device, source, nullptr, g_copySurface, nullptr, D3DTEXF_NONE)))
+        return;
+
+    g_state->Capture();
+    IDirect3DSurface9* target = nullptr;
+    device->GetRenderTarget(0, &target);
+    if (target != source)
+        device->SetRenderTarget(0, source);
+    const D3DVIEWPORT9 viewport{0, 0, g_width, g_height, 0.f, 1.f};
+    device->SetViewport(&viewport);
+    device->SetVertexShader(g_quad);
+    device->SetPixelShader(g_finish);
+    device->SetFVF(D3DFVF_XYZ | D3DFVF_TEX1);
+    const float halfPixel[4] = {-1.f / g_width, 1.f / g_height, 0.f, 0.f};
+    device->SetVertexShaderConstantF(0, halfPixel, 1);
+    // The outline: 1.3 pixel at 1080p, as thick on any screen.
+    const float texel[4] = {1.f / g_width, 1.f / g_height, (std::max)(1.f, 1.3f * g_height / 1080.f), g_strength};
+    device->SetPixelShaderConstantF(0, texel, 1);
+    device->SetPixelShaderConstantF(1, &COLOURS[0][0], 3);
+    o.SetTexture(device, 0, g_copy);
+    o.SetTexture(device, 1, g_mask);
+    for (DWORD s = 0; s < 2; ++s)
+    {
+        o.SetSamplerState(device, s, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+        o.SetSamplerState(device, s, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+        o.SetSamplerState(device, s, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+        o.SetSamplerState(device, s, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+        o.SetSamplerState(device, s, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+        o.SetSamplerState(device, s, D3DSAMP_SRGBTEXTURE, FALSE);
+    }
+    device->SetRenderState(D3DRS_ZENABLE, FALSE);
+    device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+    device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+    device->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
+    device->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+    device->SetRenderState(D3DRS_FOGENABLE, FALSE);
+    struct Vertex
+    {
+        float x, y, z, u, v;
+    };
+    const Vertex quad[4] = {{-1.f, 1.f, 0.f, 0.f, 0.f},
+                            {1.f, 1.f, 0.f, 1.f, 0.f},
+                            {-1.f, -1.f, 0.f, 0.f, 1.f},
+                            {1.f, -1.f, 0.f, 1.f, 1.f}};
+    device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(Vertex));
+    if (target != source)
+        device->SetRenderTarget(0, target);
+    Free(target);
+    g_state->Apply();
+}
+
+void Instinct::BeforeReset()
+{
+    Free(g_maskSurface);
+    Free(g_mask);
+    Free(g_copySurface);
+    Free(g_copy);
+    Free(g_state);
+    g_scene = nullptr;
+    g_maskFrame = ~0ull;
 }
 
 float Instinct::Strength()
 {
     return g_strength;
-}
-
-std::vector<Instinct::Figure> Instinct::Unseen()
-{
-    std::vector<Figure> figures;
-    if (g_strength <= 0.f || g_groups.empty())
-        return figures;
-    float mat[9], pos[3], half = 0.f;
-    if (!Player::HitmanPlacement(mat, pos, &half))
-        return figures;
-    pos[1] -= half;
-    const float range = Config::Get().instinctRange;
-    for (const Actors::Group& g : g_groups)
-    {
-        if (g.state == int(Actors::State::Dead) || Has(g_drawn, g.geom))
-            continue;
-        const float dx = g.pos[0] - pos[0], dy = g.pos[1] - pos[1], dz = g.pos[2] - pos[2];
-        const float distance = std::sqrt(dx * dx + dy * dy + dz * dz) / 100.f; // centimetres -> metres
-        if (distance > range)
-            continue;
-        Figure f{};
-        std::memcpy(f.pos, g.pos, sizeof(f.pos));
-        std::memcpy(f.colour, g_colours[Family(g.kind)], sizeof(f.colour));
-        f.distance = distance;
-        figures.push_back(f);
-    }
-    return figures;
 }

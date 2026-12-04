@@ -77,6 +77,8 @@ add_library(Requiem SHARED
     src/requiem/Missions.cpp
     src/requiem/Movement.cpp
     src/requiem/Instinct.cpp
+    src/requiem/Sound.cpp
+    src/requiem/Muffle.cpp
     src/requiem/Player.cpp
     src/requiem/Actors.cpp
     src/requiem/FreeCam.cpp
@@ -103,8 +105,14 @@ target_include_directories(Requiem PRIVATE
     ${imgui_SOURCE_DIR}/backends
     ${json_SOURCE_DIR}/include
 )
-target_link_libraries(Requiem PRIVATE d3d9 dxguid user32 gdi32 winhttp bcrypt shell32)
-set_source_files_properties(src/requiem/Requiem.rc PROPERTIES COMPILE_DEFINITIONS "REQUIEM_VERSION_COMMAS=${REQUIEM_VERSION_COMMAS}")
+target_link_libraries(Requiem PRIVATE d3d9 dxguid user32 gdi32 winhttp bcrypt shell32 ole32)
+# Requiem's own sounds are built into the DLL (assets/sounds, found through the include path).
+set(REQUIEM_RC_DEFINITIONS "REQUIEM_VERSION_COMMAS=${REQUIEM_VERSION_COMMAS}")
+if(EXISTS "${CMAKE_SOURCE_DIR}/assets/sounds/instinct.wav")
+    list(APPEND REQUIEM_RC_DEFINITIONS REQUIEM_INSTINCT_SOUND)
+    target_include_directories(Requiem PRIVATE assets/sounds)
+endif()
+set_source_files_properties(src/requiem/Requiem.rc PROPERTIES COMPILE_DEFINITIONS "${REQUIEM_RC_DEFINITIONS}")
 target_link_options(Requiem PRIVATE /MAP)
 # Third-party sources keep their own warnings.
 set_source_files_properties(
