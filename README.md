@@ -31,11 +31,11 @@
 - 🎮 **Xbox controller**, menus included.
 - 👁️ **Instinct** — hold the upper side button of the mouse (or a controller button, both can be changed): the world turns grey and muffled, and the people around 47 are outlined through the walls, moving live; targets in red, and a white dot over whoever can see through his disguise.
 - 🔊 **3D sound** — the room echoes (EAX) and sound placement the game had on the sound cards of 2006, lost since Windows Vista, back through [DSOAL](https://github.com/kcat/dsoal) and [OpenAL Soft](https://github.com/kcat/openal-soft), with HRTF on headphones.
-- 🚫 **Trespassing and suspicion**, as in the later games — shown over the health bar: trespassing, suspicious, spotted.
+- 🚫 **Trespassing and suspicion**, as in the later games — shown over the health bar: trespassing, suspicious, spotted; while trespassing, Instinct marks the guards who would stop 47.
 - ⏩ **Straight to the main menu** — no copyright nor profile screen: the profile played last is loaded, or one is created under your Windows name (can be turned off).
 - 💾 **Save whenever you like** — no more save limit on Normal and Expert; Professional keeps its rule (can be turned off).
 - 🚀 **A launcher** — install, update, settings and mods in one window, in five languages.
-- 🎛️ **An in-game menu** — player options, free camera, every mission unlocked, places remembered per mission, and a Developer tab with the engine's wireframe view.
+- 🎛️ **An in-game menu** — player options, no clip and free camera (the view stays inside the level), every mission unlocked, places remembered per mission, and a Developer tab with the engine's wireframe view.
 - 🔌 **Mods** as plain DLLs, with a [one-header SDK](sdk/RequiemMod.h).
 
 ## Install
