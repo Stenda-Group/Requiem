@@ -36,4 +36,14 @@ namespace FreeCam
 
     // Where the game's camera is (free or not): rows forward, up, right; game thread only.
     bool View(float mat[9], float pos[3]);
+
+    // The view never leaves the level while flying (free camera, or no clip: Player says so
+    // each frame). The game draws the rooms seen from the room the camera is in; out of every
+    // room (above the level, behind a cliff, in the waterfall at the back of the vineyard) it
+    // draws nothing but its background colour and a few sprites: the screen went white. Then
+    // the camera is held where it last was inside, in the room it was in.
+    void SetNoclipView(bool flying);
+
+    // True when the view was held at the edge of the level on the last frame drawn.
+    bool ViewHeld();
 }

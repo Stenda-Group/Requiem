@@ -192,6 +192,7 @@ namespace
         void* hitman = nullptr;
         float mat[9]{};
         float feet[3]{};
+        float inside[3]{}; // his feet when the view was last inside the level (FreeCam::ViewHeld)
         DWORD lastTick = 0;
     } g_noclip;
 
@@ -231,6 +232,9 @@ namespace
     // [Player] test_noclip="<seconds>:<up>": the automated tests turn no clip on that many
     // seconds into a mission and rise <up> units a second for two seconds, logging where 47
     // is asked to be and where he is.
+    float g_testAhead = 0.f; // the test's speed forwards once risen
+    int g_testNoHold = 0;    // the test lets the view leave the level
+
     struct NoclipTest
     {
         bool parsed = false, on = false, done = false;
@@ -246,7 +250,7 @@ namespace
         {
             t.parsed = true;
             t.done = Config::Get().playerTestNoclip.empty() ||
-                     sscanf_s(Config::Get().playerTestNoclip.c_str(), "%u:%f:%d", &t.seconds, &t.up, &g_groundAnswer) < 2;
+                     sscanf_s(Config::Get().playerTestNoclip.c_str(), "%u:%f:%d:%f:%d", &t.seconds, &t.up, &g_groundAnswer, &g_testAhead, &g_testNoHold) < 2;
         }
         // After the test: 47's health, once a second for eight seconds (the fall).
         if (t.done && t.startedAt && hitman && GetTickCount() - t.startedAt < 12000 &&
@@ -303,6 +307,7 @@ namespace
         void* hitman = Hitman();
         const bool testing = NoclipTesting(hitman);
         KeepFromFalls(hitman && (s.noclip || testing));
+        FreeCam::SetNoclipView(hitman && (s.noclip || testing) && !(testing && g_testNoHold));
         // The free camera takes the keys: 47 waits where he is.
         g_flyingHitman = (s.noclip || testing) && hitman ? hitman : nullptr;
         if (g_flyingHitman)
@@ -330,12 +335,21 @@ namespace
         const float f = (KeyDown('W') || KeyDown('Z') ? 1.f : 0.f) - (KeyDown('S') ? 1.f : 0.f);
         const float r = (KeyDown('D') ? 1.f : 0.f) - (KeyDown('A') || KeyDown('Q') ? 1.f : 0.f);
         float u = (KeyDown(VK_SPACE) ? 1.f : 0.f) - (KeyDown(VK_CONTROL) ? 1.f : 0.f);
+        float fw = f;
         if (testing)
         {
-            u = GetTickCount() - g_noclipTest.startedAt < 2000 ? g_noclipTest.up / s.noclipSpeed : 0.f;
+            const bool rising = GetTickCount() - g_noclipTest.startedAt < 2000;
+            u = rising ? g_noclipTest.up / s.noclipSpeed : 0.f;
+            fw = rising ? 0.f : g_testAhead / s.noclipSpeed;
         }
+        // At the edge of the level the view stops (FreeCam::ViewHeld): 47 stops too, where
+        // the view was still inside, instead of flying on out of sight.
+        if (FreeCam::ViewHeld())
+            std::memcpy(g_noclip.feet, g_noclip.inside, sizeof(g_noclip.feet));
+        else
+            std::memcpy(g_noclip.inside, g_noclip.feet, sizeof(g_noclip.feet));
         for (int i = 0; i < 3; ++i)
-            move[i] = (forward[i] * f + right[i] * r) * speed;
+            move[i] = (forward[i] * fw + right[i] * r) * speed;
         move[1] += u * speed;
         for (int i = 0; i < 3; ++i)
             g_noclip.feet[i] += move[i];

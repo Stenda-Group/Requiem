@@ -51,6 +51,21 @@ namespace
         bool logged = false;
     } g_flight;
 
+    // The view kept inside the level (ViewHeld): ZCAMERA::FindCurrentRoom(rooms, count)
+    // receives the rooms that hold the camera; with none it keeps its last room and the game
+    // draws nothing. ZCAMERA's room at +0x15C (ReHitman's layout, checked in this function).
+    constexpr uint32_t CAMERA_ROOM = 0x15C;
+    using FnFindRoom = void(__fastcall*)(void* camera, void* edx, void** rooms, unsigned count);
+    FnFindRoom o_FindRoom = nullptr;
+    volatile bool g_noclipView = false;
+    struct Inside
+    {
+        void* camera = nullptr; // the camera geometry it was measured on
+        void* room = nullptr;
+        float pos[3]{};
+        bool held = false;
+    } g_inside;
+
     volatile LONG g_bring = 0;
     std::mutex g_lookLock;
     bool g_lookPending = false;
@@ -200,6 +215,65 @@ namespace
                                                                                             g_flight.pos);
     }
 
+    // The main camera's geometry (ZCAMERA), or nullptr.
+    void* MainGeom()
+    {
+        __try
+        {
+            uint8_t* data = Player::GameData();
+            uint8_t* main = data ? *reinterpret_cast<uint8_t**>(data + MAIN_CAMERA) : nullptr;
+            uint8_t* camera = main ? *reinterpret_cast<uint8_t**>(main + CAMERA_CONTROL) : nullptr;
+            return camera ? *reinterpret_cast<void**>(camera + CAMERA_GEOM) : nullptr;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return nullptr;
+        }
+    }
+
+    // Called while the frame is prepared, the camera already placed: out of every room, the
+    // camera goes back to where it last was inside, in that room, before anything is drawn.
+    void __fastcall h_FindRoom(void* camera, void* edx, void** rooms, unsigned count)
+    {
+        const bool flying = g_noclipView || (g_flight.flying && Config::Get().freeCam);
+        if (!flying || !g_getRootTM || camera != MainGeom())
+        {
+            g_inside.camera = nullptr;
+            g_inside.held = false;
+            o_FindRoom(camera, edx, rooms, count);
+            return;
+        }
+        float m[9], p[3];
+        g_getRootTM(camera, m, p);
+        if (count || g_inside.camera != camera)
+        {
+            o_FindRoom(camera, edx, rooms, count);
+            if (count)
+            {
+                g_inside.camera = camera;
+                g_inside.room = *reinterpret_cast<void**>(static_cast<uint8_t*>(camera) + CAMERA_ROOM);
+                std::memcpy(g_inside.pos, p, sizeof(p));
+                g_inside.held = false;
+            }
+            return;
+        }
+        reinterpret_cast<FnSetRootTM>((*reinterpret_cast<void***>(camera))[VT_SET_ROOT_TM / 4])(camera, m,
+                                                                                              g_inside.pos);
+        if (g_flight.flying)
+            std::memcpy(g_flight.pos, g_inside.pos, sizeof(g_inside.pos));
+        void* room = g_inside.room;
+        o_FindRoom(camera, edx, &room, 1);
+        // Against the edge it is held and let go frame after frame: logged once in a while.
+        static DWORD logged = 0;
+        if (!g_inside.held && GetTickCount() - logged > 5000)
+        {
+            logged = GetTickCount();
+            Log::Write("View held at the edge of the level (%.0f, %.0f, %.0f)", g_inside.pos[0], g_inside.pos[1],
+                       g_inside.pos[2]);
+        }
+        g_inside.held = true;
+    }
+
     // ZHM3Camera::FrameUpdate: the camera is placed by the game, then by the free camera.
     void __fastcall h_FrameUpdate(void* self, void* /*edx*/)
     {
@@ -243,7 +317,23 @@ bool FreeCam::Install()
     g_getRootTM = reinterpret_cast<FnGetRootTM>(const_cast<uint8_t*>(Pattern::RelativeTarget(get + 13)));
     g_available = Hook(update, reinterpret_cast<void*>(&h_FrameUpdate), reinterpret_cast<void**>(&o_FrameUpdate),
                        "ZHM3Camera::FrameUpdate");
+    // ZCAMERA::FindCurrentRoom: push esi / mov esi, [esp+0Ch] (count) / cmp esi, 1 / push edi /
+    // mov edi, ecx / jne / mov eax, [esp+0Ch] / mov ecx, [eax] / mov [edi+15Ch], ecx
+    if (const uint8_t* find = Pattern::Find(image, "56 8B 74 24 0C 83 FE 01 57 8B F9 75 11 8B 44 24 0C 8B 08 89 8F 5C 01 00 00",
+                                            "ZCAMERA::FindCurrentRoom"))
+        Hook(find, reinterpret_cast<void*>(&h_FindRoom), reinterpret_cast<void**>(&o_FindRoom),
+             "ZCAMERA::FindCurrentRoom");
     return g_available;
+}
+
+void FreeCam::SetNoclipView(bool flying)
+{
+    g_noclipView = flying;
+}
+
+bool FreeCam::ViewHeld()
+{
+    return g_inside.held;
 }
 
 bool FreeCam::Available()
