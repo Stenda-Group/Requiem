@@ -95,6 +95,12 @@ namespace
             {
                 const auto* raw = static_cast<const DIMOUSESTATE2*>(data);
                 const int buttons = size == sizeof(DIMOUSESTATE2) ? 8 : 4;
+                static bool told = false;
+                if (!told)
+                {
+                    told = true;
+                    Log::Write("Input: the game reads the mouse with %d buttons", buttons);
+                }
                 for (int i = 0; i < buttons; ++i)
                     g_rawButtons[i] = (raw->rgbButtons[i] & 0x80) != 0;
             }

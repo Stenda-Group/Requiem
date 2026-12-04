@@ -1064,6 +1064,9 @@ namespace
         ImGui::Checkbox("Unlock every mission", &settings.unlockMissions);
         Note("The mission list shows all thirteen missions, whatever the profile has completed. "
              "Nothing is written to the profile. Takes effect the next time the list opens.");
+        ImGui::Checkbox("Save as often as you like", &settings.freeSaves);
+        Note("In a mission, Save in the pause menu no longer stops at the difficulty's limit (7 on Normal, "
+             "3 on Expert). Professional keeps its rule: no saving.");
 
         SectionTitle("Instinct");
         {
@@ -1100,7 +1103,7 @@ namespace
             Note("The picture turns grey; the people within range are outlined, through "
                  "the walls too: civilians in white, guards and police in amber, targets all in red; "
                  "the game's sound is muffled. The key is "
-                 "in Keys above (mouse button 4 by default). In a mission the controller button no longer does "
+                 "in Keys above (mouse button 5, the upper side button, by default). In a mission the controller button no longer does "
                  "what the game gave it.");
         }
 

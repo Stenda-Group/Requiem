@@ -4,7 +4,10 @@
 #include "Settings.h"
 
 #include <MinHook.h>
+#include <intrin.h>
 #include <cstdint>
+
+#pragma intrinsic(_ReturnAddress)
 
 namespace
 {
@@ -45,6 +48,42 @@ namespace
         o_DifficultyClick(element, edx, event, subId, gui);
         *flag = 0;
         Log::Write("Difficulty chosen: tutorial not finished by the profile, mission list opened anyway");
+    }
+
+    // Free saving. The pause menu's Save button (ZLimitSaves::Click) asks
+    // ZLevelLinking::GetSaveLimit for the difficulty's limit - none (-1) on Rookie, 7 on
+    // Normal, 3 on Expert, 0 on Professional - and opens the "limit reached" box once the
+    // mission's saves reach it. With free_saves on, the button is told there is none. The
+    // counter of the pause menu ("saves used / limit", Normal and Expert only, drawn by
+    // ZSaveGameCountTextBlock::SetText) is emptied rather than showing "-1".
+    using FnSaveLimit = int(__fastcall*)(void* linking, void* edx);
+    using FnCountText = void(__fastcall*)(void* block, void* edx);
+    using FnSetText = void(__fastcall*)(void* group, void* edx, const char* text);
+    FnSaveLimit o_SaveLimit = nullptr;
+    FnCountText o_CountText = nullptr;
+    const void* g_clickReturn = nullptr; // where GetSaveLimit returns to in the Save button's test
+    constexpr uint32_t DIFFICULTY = 0x5C0C;  // in ZLevelLinking: 0 Rookie … 3 Professional
+    constexpr uint32_t BLOCK_GROUP = 0x68;   // the text block's ZWINGROUP
+    constexpr uint32_t VT_SET_TEXT = 0x260;  // ZWINGROUP::SetText(const char*)
+
+    int __fastcall h_SaveLimit(void* linking, void* edx)
+    {
+        const int limit = o_SaveLimit(linking, edx);
+        // Professional's 0 stays: no saving at all is what that difficulty is.
+        if (Config::Get().freeSaves && limit > 0 && _ReturnAddress() == g_clickReturn)
+            return -1;
+        return limit;
+    }
+
+    void __fastcall h_CountText(void* block, void* edx)
+    {
+        o_CountText(block, edx);
+        if (!Config::Get().freeSaves || !g_gameData || !*g_gameData)
+            return;
+        const int difficulty = *reinterpret_cast<const int*>(*g_gameData + g_levelLinking + DIFFICULTY);
+        void* group = *reinterpret_cast<void**>(static_cast<uint8_t*>(block) + BLOCK_GROUP);
+        if ((difficulty == 1 || difficulty == 2) && group)
+            (*reinterpret_cast<FnSetText*>(*static_cast<uint8_t**>(group) + VT_SET_TEXT))(group, nullptr, "");
     }
 
     bool Hook(const uint8_t* target, void* detour, void** original, const char* name)
@@ -96,6 +135,30 @@ bool Missions::Install()
         ok = Hook(click, reinterpret_cast<void*>(&h_DifficultyClick), reinterpret_cast<void**>(&o_DifficultyClick),
                   "ZSetDifficultyLevel::Click") && ok;
     }
+
+    // ZLevelLinking::GetSaveLimit: { -1, 7, 3, 0 }[difficulty], built on the stack.
+    const uint8_t* limit = Pattern::Find(image,
+        "83 EC 10 8B 81 ?? ?? ?? ?? C7 04 24 FF FF FF FF C7 44 24 04 07 00 00 00 C7 44 24 08 03 00 00 00",
+        "ZLevelLinking::GetSaveLimit");
+    // ZLimitSaves::Click: if (event == activate) { limit = GetSaveLimit(); ...
+    const uint8_t* saveClick = Pattern::Find(image,
+        "53 8B 5C 24 08 56 8B F1 3B 5E 6C 0F 85 ?? ?? ?? ?? 8B 0D ?? ?? ?? ?? 57 81 C1 ?? ?? ?? ?? E8",
+        "ZLimitSaves::Click");
+    // ZSaveGameCountTextBlock::SetText: Rookie and Professional show nothing.
+    const uint8_t* count = Pattern::Find(image,
+        "6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 64 89 25 00 00 00 00 83 EC 10 A1 ?? ?? ?? ?? 57 8B F9 "
+        "8D 88 ?? ?? ?? ?? 89 4C 24 04 8B 89 ?? ?? ?? ?? 85 C9 0F 84",
+        "ZSaveGameCountTextBlock::SetText");
+    if (limit && saveClick && count && click)
+    {
+        g_clickReturn = saveClick + 0x23;
+        ok = Hook(limit, reinterpret_cast<void*>(&h_SaveLimit), reinterpret_cast<void**>(&o_SaveLimit),
+                  "ZLevelLinking::GetSaveLimit") &&
+             Hook(count, reinterpret_cast<void*>(&h_CountText), reinterpret_cast<void**>(&o_CountText),
+                  "ZSaveGameCountTextBlock::SetText") && ok;
+    }
+    else
+        ok = false;
     return ok && click;
 }
 

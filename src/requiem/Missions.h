@@ -7,6 +7,10 @@
 // (plus the first row, the hideout). Nothing is written to the profile: completing a
 // mission still records what the game records, and turning the setting off brings
 // the list back to the profile's own progress.
+//
+// Free saving (free_saves): the pause menu's Save button no longer stops at the difficulty's
+// limit on Normal (7) and Expert (3); its "saves used" counter is hidden. Professional keeps
+// its rule: no saving at all.
 #pragma once
 
 namespace Missions

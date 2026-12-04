@@ -8,6 +8,7 @@ struct Settings
     bool runInBackground = false;  // the game keeps running when its window loses focus
     bool borderless = true;        // in a window: no title bar nor frame, centred on its screen
     bool unlockMissions = false;   // every mission in the mission list, whatever the profile has completed
+    bool freeSaves = true;         // saving in a mission as often as wanted, whatever the difficulty
 
     // [Display]
     bool horPlus = true;           // Hor+ field of view on wide screens (otherwise the original Vert-)
@@ -72,7 +73,7 @@ struct Settings
     int keyNoclip = 0x67;          // 7
     int keyHideHud = 0x68;         // 8
     int keyFreeCam = 0x69;         // 9
-    int keyInstinct = 0x05;        // mouse button 4 (VK_XBUTTON1), held
+    int keyInstinct = 0x06;        // mouse button 5 (VK_XBUTTON2), the upper side button, held
 
     // [Videos]
     std::string skipVideos;        // names without extension, comma-separated ("*": all of them)

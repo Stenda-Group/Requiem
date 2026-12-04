@@ -29,7 +29,8 @@
 - 🎨 **Sharper pictures** — HD textures made on your own PC by an AI upscaler (keeping the grain of skin and cloth), antialiasing, better shadows and filtering.
 - 🏃 **High frame rates** — 47 no longer gets stuck in doorways above 60 fps, with no frame cap.
 - 🎮 **Xbox controller**, menus included.
-- 👁️ **Instinct** — hold mouse button 4 (or a controller button): the world turns grey and muffled, and the people around 47 are outlined through the walls, moving live; targets in red.
+- 👁️ **Instinct** — hold the upper side button of the mouse (or a controller button, both can be changed): the world turns grey and muffled, and the people around 47 are outlined through the walls, moving live; targets in red.
+- 💾 **Save whenever you like** — no more save limit on Normal and Expert; Professional keeps its rule (can be turned off).
 - 🚀 **A launcher** — install, update, settings and mods in one window, in five languages.
 - 🎛️ **An in-game menu** — player options, free camera, every mission unlocked.
 - 🔌 **Mods** as plain DLLs, with a [one-header SDK](sdk/RequiemMod.h).
