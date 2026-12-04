@@ -7,6 +7,7 @@
 #include "Pattern.h"
 #include "Settings.h"
 
+#include <MinHook.h>
 #include <windows.h>
 #include <algorithm>
 #include <cmath>
@@ -148,6 +149,43 @@ namespace
     // the keyboard, so neither walls nor gravity hold him. MoveToMatPos takes the position
     // of his feet while GetCenterSphere gives the centre of his body: the gap between the
     // two is measured once, by moving him to where his centre is and reading it again.
+    // ZHitman3's "on the ground" flag (virtual at 0x568: mov al, [ecx+570h] / ret): the fall
+    // movement starts when it is false and ends when it turns true. During no clip 47 is said
+    // to stand on the ground wherever he flies, so the game never makes him fall: he stays
+    // as he was, upright.
+    constexpr uint32_t VT_ON_GROUND = 0x568;
+    using FnOnGround = bool(__fastcall*)(void* self, void* edx);
+    FnOnGround o_OnGround = nullptr;
+    void* volatile g_flyingHitman = nullptr;
+    int g_groundAnswer = 1; // test setting: what the flying 47 answers
+
+    bool __fastcall h_OnGround(void* self, void* edx)
+    {
+        if (self && self == g_flyingHitman)
+            return g_groundAnswer != 0;
+        return o_OnGround(self, edx);
+    }
+
+    void HookOnGround(void* hitman)
+    {
+        static bool tried = false;
+        if (tried)
+            return;
+        tried = true;
+        void* target = *reinterpret_cast<void**>(*reinterpret_cast<uint8_t**>(hitman) + VT_ON_GROUND);
+        const auto* code = static_cast<const uint8_t*>(target);
+        // mov al, byte ptr [ecx+disp32] / ret
+        if (code[0] != 0x8A || code[1] != 0x81 || code[6] != 0xC3)
+        {
+            Log::Write("No clip: the on-ground test does not read as expected: 47 may fall");
+            return;
+        }
+        MH_STATUS st = MH_CreateHook(target, reinterpret_cast<void*>(&h_OnGround), reinterpret_cast<void**>(&o_OnGround));
+        if (st == MH_OK)
+            st = MH_EnableHook(target);
+        Log::Write("Hook %-34s %s (%s)", "ZHitman3 on-ground flag", st == MH_OK ? "installed" : "FAILED", MH_StatusToString(st));
+    }
+
     struct Noclip
     {
         bool active = false;
@@ -208,7 +246,7 @@ namespace
         {
             t.parsed = true;
             t.done = Config::Get().playerTestNoclip.empty() ||
-                     sscanf_s(Config::Get().playerTestNoclip.c_str(), "%u:%f", &t.seconds, &t.up) != 2;
+                     sscanf_s(Config::Get().playerTestNoclip.c_str(), "%u:%f:%d", &t.seconds, &t.up, &g_groundAnswer) < 2;
         }
         // After the test: 47's health, once a second for eight seconds (the fall).
         if (t.done && t.startedAt && hitman && GetTickCount() - t.startedAt < 12000 &&
@@ -266,6 +304,9 @@ namespace
         const bool testing = NoclipTesting(hitman);
         KeepFromFalls(hitman && (s.noclip || testing));
         // The free camera takes the keys: 47 waits where he is.
+        g_flyingHitman = (s.noclip || testing) && hitman ? hitman : nullptr;
+        if (g_flyingHitman)
+            HookOnGround(hitman);
         if (!(s.noclip || testing) || !hitman || Overlay::IsOpen() || s.freeCam)
         {
             if (!(s.noclip || testing) || !hitman)
