@@ -36,6 +36,9 @@ and an in-game menu, without touching a single game file.**
 - 📐 **Anti-aliasing.** FXAA smooths the jagged edges of the scene in missions, before the game draws its
   interface, which stays crisp. (Forcing MSAA does not work with this engine: it loses the projected shadows and
   blurs the whole image.)
+- 🔭 **More detail at a distance.** The game swaps its models for simpler ones very early (the scenery from 3 m,
+  characters from 6 m). Requiem pushes those distances back — twice as far by default, up to four times — so a
+  guard across the courtyard keeps his fingers and the brim of his hat.
 - 🌑 **Sharper character shadows.** The engine draws the shadows characters cast into 256×256 maps; Requiem
   makes them 1024×1024 (up to 2048), so they come out with clean edges instead of blocks. They show when shadows
   are on in the game's own options.
@@ -130,6 +133,7 @@ Everything is in `Requiem\requiem.ini`, written by the *Settings* tab; the log i
 | `[Display]` | `native_resolution_set` | `0` | Set to `1` once the screen's resolution has been given to the game; back to `0` to do it again |
 | `[Graphics]` | `anisotropy` | `16` | Anisotropic filtering level (2, 4, 8, 16); `0` keeps the game's own filtering |
 | `[Graphics]` | `antialiasing` | `1` | FXAA on the scene in missions; `0` to turn it off |
+| `[Graphics]` | `detail_distance_percent` | `200` | Level-of-detail distances in percent of the game's (`100` to `400`) |
 | `[Graphics]` | `shadow_resolution` | `1024` | Size of the character shadow maps: `256` (the game's), `512`, `1024`, `2048` |
 | `[Videos]` | `skip` | *(empty)* | `*` for every video, or names separated by commas |
 | `[Overlay]` | `key` | `120` (F9) | Virtual-key code that opens the menu |
@@ -170,6 +174,10 @@ The resolution itself stays where the game keeps it: `Resolution` in `HitmanBloo
 - **Shadows.** `CreateTexture` and `CreateDepthStencilSurface` give the four shadow maps (256×256 R16F, with a
   D16 depth buffer; `g_texShadowMapColor` in ReHitman) a larger size. The shaders read them in 0–1 coordinates and
   do not mind; the scissor rectangle that keeps a one-texel border, `(1, 1)-(254, 254)`, is scaled with them.
+- **Level of detail.** The engine picks each model's level in two 256-entry tables indexed by the distance in
+  metres (`ZRender::m_aLODLookupTable` at +0x10, 7 levels, and the characters' at +0x110, 6 levels), which it
+  builds once. Requiem keeps a copy of each, writes it stretched by the factor, and takes the engine's table as
+  the new original whenever it finds it rebuilt.
 - **Missions.** `ZLevelList::Begin` is hooked to show all 13 missions; the difficulty screen opens the list even
   on a profile that never did the tutorial.
 - **Player.** The release build still holds the cheat table of the developers' `ZCheatMenu`: Requiem reads its
@@ -226,7 +234,7 @@ not apply to the Steam build, which is why Requiem only works with byte patterns
 2. **Widescreen and 4K** — every resolution ✅, Hor+ ✅, change from the menu ✅, HUD and menus scaled ✅, the
    screen's resolution on first start ✅, mouse in the menu ✅, borderless window ✅; next: controllers.
 3. **Graphics** — 16× anisotropic filtering ✅, HD texture replacement (dump, upscale, reload) ✅, anti-aliasing
-   (FXAA) ✅, sharper character shadows ✅; next: draw distance and LOD, depth buffer exposed to ReShade.
+   (FXAA) ✅, sharper character shadows ✅, level of detail kept farther ✅; next: depth buffer exposed to ReShade.
 4. **Ray tracing (experimental)** — RTX Remix targets fixed-function DirectX 8/9 games and Blood Money uses
    shaders: to be tried, not promised.
 5. **Mod SDK** — player options ✅, actors ✅, free camera ✅, configurable keys ✅, mods as DLLs with engine

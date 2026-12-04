@@ -553,6 +553,18 @@ namespace
         Note("Smooths the jagged edges of walls, characters and objects in missions. Applied to the scene "
              "before the game's interface, which stays sharp.");
 
+        SectionTitle("Level of detail");
+        RowLabel("Full detail up to");
+        ImGui::SetNextItemWidth(Em() * 12.f);
+        ImGui::SliderFloat("##detail", &settings.detailDistance, 1.f, 4.f, "x %.1f the distance");
+        if (settings.detailDistance < 1.01f)
+        {
+            ImGui::SameLine();
+            Pill("the game's own", RED_SOFT);
+        }
+        Note("Characters and scenery keep their finest models farther before the game swaps them for simpler "
+             "ones (originally from 3 m for the scenery, 6 m for characters). Applies at once.");
+
         SectionTitle("Shadows");
         {
             static const int SIZES[] = {256, 512, 1024, 2048};

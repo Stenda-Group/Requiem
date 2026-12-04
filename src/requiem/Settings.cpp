@@ -86,6 +86,7 @@ void Config::Load(const std::wstring& folder)
     s.anisotropy = ReadInt(L"Graphics", L"anisotropy", s.anisotropy);
     s.antialiasing = ReadInt(L"Graphics", L"antialiasing", s.antialiasing) != 0;
     s.shadowResolution = ReadInt(L"Graphics", L"shadow_resolution", s.shadowResolution);
+    s.detailDistance = ReadInt(L"Graphics", L"detail_distance_percent", int(s.detailDistance * 100.f)) / 100.f;
     s.replaceTextures = ReadInt(L"Textures", L"replace", s.replaceTextures) != 0;
     s.dumpTextures = ReadInt(L"Textures", L"dump", s.dumpTextures) != 0;
     s.textureBudget = ReadInt(L"Textures", L"budget_mb", s.textureBudget);
@@ -135,6 +136,7 @@ void Config::Save()
     WriteValue(L"Graphics", L"anisotropy", std::to_wstring(s.anisotropy));
     WriteValue(L"Graphics", L"antialiasing", s.antialiasing ? L"1" : L"0");
     WriteValue(L"Graphics", L"shadow_resolution", std::to_wstring(s.shadowResolution));
+    WriteValue(L"Graphics", L"detail_distance_percent", std::to_wstring(int(s.detailDistance * 100.f + 0.5f)));
     WriteValue(L"Textures", L"replace", s.replaceTextures ? L"1" : L"0");
     WriteValue(L"Textures", L"dump", s.dumpTextures ? L"1" : L"0");
     WriteValue(L"Textures", L"budget_mb", std::to_wstring(s.textureBudget));

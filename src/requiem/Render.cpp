@@ -5,6 +5,7 @@
 #include "Mods.h"
 #include "FreeCam.h"
 #include "Fxaa.h"
+#include "Detail.h"
 #include "Display.h"
 #include "Log.h"
 #include "Overlay.h"
@@ -170,6 +171,7 @@ namespace
             Actors::Frame();
             Mods::Frame();
             Display::BeforeFrame(engine);
+            Detail::Frame(engine);
             IDirect3DSurface9* backBuffer = nullptr;
             chain->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &backBuffer);
             BeforePresent(g_state.device, backBuffer);

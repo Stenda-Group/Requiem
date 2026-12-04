@@ -16,6 +16,7 @@ struct Settings
     bool uiProbe = false;          // log the interface elements drawn with each screenshot; never saved
 
     // [Graphics]
+    float detailDistance = 2.f;    // the engine's level-of-detail distances multiplied by this (1 to 4)
     int shadowResolution = 1024;   // the engine's shadow maps, 256 originally: 256, 512, 1024 or 2048
     bool antialiasing = true;      // FXAA on the scene, before the game's interface is drawn
     int anisotropy = 16;           // anisotropic filtering level (0 or 1 = the game's own filtering)

@@ -69,6 +69,7 @@ add_library(Requiem SHARED
     src/requiem/FreeCam.cpp
     src/requiem/Mods.cpp
     src/requiem/Fxaa.cpp
+    src/requiem/Detail.cpp
     ${minhook_SOURCE_DIR}/src/buffer.c
     ${minhook_SOURCE_DIR}/src/hook.c
     ${minhook_SOURCE_DIR}/src/trampoline.c
