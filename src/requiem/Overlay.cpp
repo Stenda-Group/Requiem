@@ -1838,7 +1838,8 @@ namespace
         static StatusLine trespass, suspicion;
         const Settings& s = Config::Get();
         const Awareness::Hitman h = Awareness::State();
-        const bool hidden = HudHidden();
+        // Hidden with the game's own HUD (pause menu, map, cutscenes) too.
+        const bool hidden = HudHidden() || !UiScale::HudShown();
 
         const bool trespassing = s.trespassHud && !hidden && h.trespass != Awareness::Zone::None;
         if (trespassing)

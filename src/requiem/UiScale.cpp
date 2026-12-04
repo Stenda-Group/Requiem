@@ -71,6 +71,9 @@ namespace
     constexpr size_t OSD_ORIGIN = 0x8BC;
     constexpr size_t OSD_PIXEL_SCALE = 0x8D0;
     const uint8_t* g_osd = nullptr;  // set while the HUD draws
+    // Whether the game drew its health bar: in this frame, and the frames since it last did.
+    bool g_healthThisFrame = false;
+    int g_framesWithoutHealth = 1000;
     int g_winObjDepth = 0;           // inside ZWINOBJ::Draw (already handled by CalcPosScale)
 
     float g_scale = 1.f;
@@ -376,6 +379,8 @@ namespace
             for (const auto& k : OSD_SPRITES)
                 if (sprites == g_osd + k.offset)
                     kind = &k;
+        if (kind == &OSD_SPRITES[1])
+            g_healthThisFrame = true;
         if (kind)
             Resize(static_cast<size_t>(kind - OSD_SPRITES), static_cast<uint8_t*>(sprites) + 0xC + kind->scaleOffset, s);
         float origin[3]{}, pixel[2]{};
@@ -478,6 +483,15 @@ void UiScale::EndFrame()
     const auto& state = Render::Get();
     g_scale = setting > 0.f ? std::clamp(setting, 0.5f, 4.f) : std::max(1.f, state.height / 1080.f);
 
+    // The game hides its HUD in its pause menu, its map, its cutscenes: what Requiem adds to
+    // it (Overlay's status lines) goes with it. A frame or two without the health bar is
+    // not enough: three.
+    const bool shownBefore = UiScale::HudShown();
+    g_framesWithoutHealth = g_healthThisFrame ? 0 : std::min(g_framesWithoutHealth + 1, 1000);
+    g_healthThisFrame = false;
+    if (UiScale::HudShown() != shownBefore)
+        Log::Write("HUD: the game's health bar %s", shownBefore ? "is no longer drawn" : "is drawn");
+
     g_previousBoxes.swap(g_boxes);
     g_boxes.clear();
     if (g_mouseSeen)
@@ -496,4 +510,9 @@ void UiScale::EndFrame()
                        s.drawn ? "" : "  (mouse test)");
         g_seen.clear();
     }
+}
+
+bool UiScale::HudShown()
+{
+    return g_framesWithoutHealth < 3;
 }

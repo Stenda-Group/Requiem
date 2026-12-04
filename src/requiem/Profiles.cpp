@@ -60,6 +60,12 @@ namespace
     bool g_hiding = false;
     ULONGLONG g_hidingSince = 0;
     std::mutex g_lock;
+
+    // The window the menus show now (the last one opened, as the game opened it), for
+    // Profiles::ReopenWindow.
+    void* g_shownGui = nullptr;
+    char g_shownName[64] = {};
+    bool g_shownA = false, g_shownB = false;
     std::string g_chosen;
 
     std::wstring ProfilesFolder()
@@ -384,9 +390,42 @@ namespace
                 Log::Write("Profiles: \"%s\" opened after %llu ms of loading, unseen", opened,
                            GetTickCount64() - g_hidingSince);
             }
+            if (opened && std::strlen(opened) < sizeof(g_shownName))
+            {
+                std::strcpy(g_shownName, opened);
+                g_shownGui = gui;
+                g_shownA = a;
+                g_shownB = b;
+            }
         }
         o_OpenWindow(gui, edx, instead ? instead : name, a, b);
     }
+}
+
+void Profiles::ReopenWindow()
+{
+    char name[sizeof(g_shownName)];
+    void* gui;
+    bool a, b;
+    {
+        std::lock_guard lock(g_lock);
+        if (!o_OpenWindow || !g_shownGui || !g_shownName[0] || g_hiding)
+            return;
+        std::strcpy(name, g_shownName);
+        gui = g_shownGui;
+        a = g_shownA;
+        b = g_shownB;
+    }
+    // Windows that do something when they open (search, load, save, create, delete) are
+    // left as they are: opened again, they would do it twice.
+    for (const char* word : {"Load", "Save", "Create", "Delete", "Enumerate"})
+        if (std::strstr(name, word))
+        {
+            Log::Write("Menus: \"%s\" not opened again after the resolution change", name);
+            return;
+        }
+    Log::Write("Menus: \"%s\" opened again, laid out for the new resolution", name);
+    h_OpenWindow(gui, nullptr, name, a, b);
 }
 
 bool Profiles::Hiding()

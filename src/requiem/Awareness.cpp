@@ -223,7 +223,7 @@ void Awareness::Frame()
 
     float mat[9], centre[3], half = 0.f;
     const bool here = Player::HitmanPlacement(mat, centre, &half);
-    const bool heads = Instinct::Strength() > 0.f && state.suitGroup >= 0;
+    const bool heads = Instinct::Strength() > 0.f && (state.suitGroup >= 0 || state.trespass != Zone::None);
     const float range = Config::Get().instinctRange;
     for (const Actors::Group& g : Actors::Groups())
     {
@@ -250,6 +250,11 @@ void Awareness::Frame()
             if (Read(actor + ACTOR_OUTFIT, ref))
                 w.canUnmask = GroupOfSuit(RefToPtr(ref)) == state.suitGroup;
         }
+        // Where his clothes do not allow him, guards and police react to him whatever he
+        // wears: they are marked too.
+        if (state.trespass != Zone::None && g.state == int(Actors::State::Awake) &&
+            (g.kind == int(Actors::Kind::Guard) || g.kind == int(Actors::Kind::Police)))
+            w.canUnmask = true;
         float local[3];
         if (w.canUnmask && heads && w.distance <= range && HeadOf(g.actor, local))
         {

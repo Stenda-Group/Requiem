@@ -30,4 +30,9 @@ namespace Profiles
     // True while the profile is being found and loaded (or created) at start-up: the game's
     // windows of that moment (search, loading, "loaded") are not drawn (UiScale's ZWINOBJ::Draw).
     bool Hiding();
+
+    // A window of the menus is laid out for the resolution it was opened at: after Requiem
+    // changes the resolution, the one shown is opened again (as the game's own Options pages
+    // are, being closed by Accept). Not the windows that act when they open (load, save…).
+    void ReopenWindow();
 }

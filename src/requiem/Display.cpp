@@ -3,6 +3,7 @@
 #include "Log.h"
 #include "Pattern.h"
 #include "Player.h"
+#include "Profiles.h"
 #include "Render.h"
 #include "Settings.h"
 
@@ -519,6 +520,7 @@ void Display::AfterFrame(void* engine)
     changing = g_changingForRequiem = false;
     SaveToGameIni(mode);
     Log::Write("Resolution changed: %ux%u", mode.width, mode.height);
+    Profiles::ReopenWindow();
 }
 
 std::vector<Display::Mode> Display::Modes()

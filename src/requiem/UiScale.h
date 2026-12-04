@@ -19,4 +19,8 @@ namespace UiScale
 
     // Called by the Flip hook once the frame has gone out.
     void EndFrame();
+
+    // Whether the game drew its HUD (its health bar) in the last frames: not in its pause
+    // menu, its map or its cutscenes.
+    bool HudShown();
 }

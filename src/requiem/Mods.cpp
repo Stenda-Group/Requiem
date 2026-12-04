@@ -241,6 +241,7 @@ namespace
 
     void* g_hitman = nullptr;          // 47 of the previous frame
     bool g_hitmanDead = false;
+    bool g_hitmanAlive = false; // seen alive in this mission (his state reads "dead" while the level loads)
     std::unordered_map<void*, int> g_states; // actor -> state of the previous frame
     // What the people make of 47, as the previous frame left it.
     struct Mood
@@ -426,6 +427,7 @@ void Mods::Frame()
         }
         g_hitman = hitman;
         g_hitmanDead = false;
+        g_hitmanAlive = false;
         g_states.clear();
         g_moods.clear();
         g_aware = false;
@@ -440,13 +442,22 @@ void Mods::Frame()
 
     Each(&RequiemEvents::OnFrame, "OnFrame", [seconds](auto fn) { return GuardedFloat(fn, seconds); });
 
-    // 47's death.
+    // 47's death. His actor state is no guide (it reads 0, "dead", from the start of the
+    // level): his hit points are. Only a 47 seen with some can die.
     Actors::Info self;
     if (Actors::ReadOne(hitman, self))
     {
-        const bool dead = self.state == int(Actors::State::Dead);
+        if (self.health > 0.f && !g_hitmanAlive)
+        {
+            g_hitmanAlive = true;
+            Log::Write("Mods: 47 alive (%.0f %% health)", self.health * 100.f);
+        }
+        const bool dead = g_hitmanAlive && self.health <= 0.f;
         if (dead && !g_hitmanDead)
+        {
+            Log::Write("Mods: 47 died");
             Each(&RequiemEvents::OnHitmanDied, "OnHitmanDied", [](auto fn) { return Guarded0(fn); });
+        }
         g_hitmanDead = dead;
     }
 

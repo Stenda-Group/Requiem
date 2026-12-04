@@ -53,7 +53,7 @@ namespace Awareness
         int state = 1;
         float tension = 0.f;   // 0..1
         bool seeing = false;   // he sees 47 now
-        bool canUnmask = false;
+        bool canUnmask = false; // a white dot during Instinct: he sees through 47's disguise, or he is a guard where 47 trespasses
         bool hasHead = false;
         float head[3] = {};    // the top of his head, when hasHead
         float distance = 0.f;  // metres

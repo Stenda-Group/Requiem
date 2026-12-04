@@ -112,6 +112,7 @@ void Config::Load(const std::wstring& folder)
     s.gamepadInvertY = ReadInt(L"Gamepad", L"invert_y", s.gamepadInvertY) != 0;
     s.gamepadTestScript = ReadText(L"Gamepad", L"test_script", s.gamepadTestScript);
     s.displayTestSwitch = ReadText(L"Display", L"test_switch", s.displayTestSwitch);
+    s.playerTestNoclip = ReadText(L"Player", L"test_noclip", s.playerTestNoclip);
     s.actorLabels = ReadInt(L"Actors", L"labels", s.actorLabels) != 0;
     s.actorLabelRange = ReadFloat(L"Actors", L"label_range", s.actorLabelRange);
     s.instinct = ReadInt(L"Instinct", L"enabled", s.instinct) != 0;

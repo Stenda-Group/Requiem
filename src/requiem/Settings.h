@@ -70,6 +70,7 @@ struct Settings
     std::string gamepadInstinct = "left"; // the controller button held for Instinct ("" = none)
     std::string gamepadTestScript; // automated tests only: a scripted controller (never saved)
     std::string displayTestSwitch; // automated tests only: "<seconds>:<width>x<height>", a resolution change (never saved)
+    std::string playerTestNoclip;  // automated tests only: "<seconds>:<up>", no clip that many seconds into a mission, going up (never saved)
 
     // [Keys] (Windows virtual-key codes, 0 = none)
     int keyGodMode = 0x61;         // numeric keypad 1

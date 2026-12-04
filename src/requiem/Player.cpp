@@ -33,6 +33,14 @@ namespace
         FnCheat giveAll = nullptr;
         FnCheat completeLevel = nullptr;
         FnCheat beamHere = nullptr;
+        // The difficulty's settings (ZHM3GameData::GetDifficultySettings reads them): the
+        // object and the difficulty in the game data, the size of one difficulty's block and
+        // where it starts, and FallingDamageMultiplier in it.
+        uint32_t difficultySettings = 0;
+        uint32_t difficultyIndex = 0;
+        uint32_t difficultyBlock = 0;
+        uint32_t difficultyFirst = 0;
+        uint32_t fallDamage = 0;
     } g;
 
     bool g_available = false;
@@ -189,14 +197,100 @@ namespace
         }
     }
 
+    // [Player] test_noclip="<seconds>:<up>": the automated tests turn no clip on that many
+    // seconds into a mission and rise <up> units a second for two seconds, logging where 47
+    // is asked to be and where he is.
+    struct NoclipTest
+    {
+        bool parsed = false, on = false, done = false;
+        unsigned seconds = 0;
+        float up = 0.f;
+        DWORD missionSince = 0, startedAt = 0, lastLog = 0;
+    } g_noclipTest;
+
+    bool NoclipTesting(void* hitman)
+    {
+        NoclipTest& t = g_noclipTest;
+        if (!t.parsed)
+        {
+            t.parsed = true;
+            t.done = Config::Get().playerTestNoclip.empty() ||
+                     sscanf_s(Config::Get().playerTestNoclip.c_str(), "%u:%f", &t.seconds, &t.up) != 2;
+        }
+        if (t.done || !hitman)
+            return false;
+        const DWORD now = GetTickCount();
+        if (!t.missionSince)
+            t.missionSince = now;
+        if (!t.on && now - t.missionSince >= t.seconds * 1000)
+        {
+            t.on = true;
+            t.startedAt = now;
+            Log::Write("No clip test: on, rising %.0f a second", t.up);
+        }
+        if (t.on && now - t.startedAt > 4000)
+        {
+            t.done = true;
+            t.on = false;
+            g_noclip.active = false;
+            Log::Write("No clip test: off");
+        }
+        return t.on;
+    }
+
+    // No fall damage while no clip is on, nor for ten seconds after it goes off: 47 falls
+    // from where he flew to. The game reads FallingDamageMultiplier from the difficulty's
+    // settings at every fall; it is put back as it was afterwards.
+    float* FallDamage()
+    {
+        uint8_t* data = g.gameData ? *g.gameData : nullptr;
+        if (!data || !g.fallDamage)
+            return nullptr;
+        uint8_t* settings = *reinterpret_cast<uint8_t**>(data + g.difficultySettings);
+        const uint32_t difficulty = *reinterpret_cast<uint32_t*>(data + g.difficultyIndex);
+        if (!settings || difficulty > 7)
+            return nullptr;
+        return reinterpret_cast<float*>(settings + g.difficultyFirst + difficulty * g.difficultyBlock + g.fallDamage);
+    }
+
+    void KeepFromFalls(bool flying)
+    {
+        static DWORD landedBy = 0;
+        static float* field = nullptr;
+        static float before = 1.f;
+        const DWORD now = GetTickCount();
+        if (flying)
+            landedBy = now + 10000;
+        const bool protect = flying || (landedBy && int(landedBy - now) > 0);
+        float* current = protect ? FallDamage() : nullptr;
+        if (field && field != current)
+        {
+            *field = before; // another difficulty, another mission, or the end of the protection
+            field = nullptr;
+            Log::Write("No clip: fall damage back (x %.2f)", before);
+        }
+        if (current && !field)
+        {
+            field = current;
+            before = *current;
+            Log::Write("No clip: no fall damage (was x %.2f)", before);
+        }
+        if (field)
+            *field = 0.f;
+        if (!protect)
+            landedBy = 0;
+    }
+
     void NoclipFrame()
     {
         const Settings& s = Config::Get();
         void* hitman = Hitman();
+        const bool testing = NoclipTesting(hitman);
+        KeepFromFalls(hitman && (s.noclip || testing));
         // The free camera takes the keys: 47 waits where he is.
-        if (!s.noclip || !hitman || Overlay::IsOpen() || s.freeCam)
+        if (!(s.noclip || testing) || !hitman || Overlay::IsOpen() || s.freeCam)
         {
-            if (!s.noclip || !hitman)
+            if (!(s.noclip || testing) || !hitman)
                 g_noclip.active = false;
             return;
         }
@@ -216,7 +310,11 @@ namespace
         float move[3] = {};
         const float f = (KeyDown('W') || KeyDown('Z') ? 1.f : 0.f) - (KeyDown('S') ? 1.f : 0.f);
         const float r = (KeyDown('D') ? 1.f : 0.f) - (KeyDown('A') || KeyDown('Q') ? 1.f : 0.f);
-        const float u = (KeyDown(VK_SPACE) ? 1.f : 0.f) - (KeyDown(VK_CONTROL) ? 1.f : 0.f);
+        float u = (KeyDown(VK_SPACE) ? 1.f : 0.f) - (KeyDown(VK_CONTROL) ? 1.f : 0.f);
+        if (testing)
+        {
+            u = GetTickCount() - g_noclipTest.startedAt < 2000 ? g_noclipTest.up / s.noclipSpeed : 0.f;
+        }
         for (int i = 0; i < 3; ++i)
             move[i] = (forward[i] * f + right[i] * r) * speed;
         move[1] += u * speed;
@@ -227,6 +325,14 @@ namespace
         Virtual<FnGetCenterSphere>(hitman, VT_GET_CENTER_SPHERE)(hitman, mat, centre, size);
         std::memcpy(g_noclip.mat, mat, sizeof(mat));
         Virtual<FnMoveToMatPos>(hitman, VT_MOVE_TO_MAT_POS)(hitman, mat, g_noclip.feet);
+        if (testing && GetTickCount() - g_noclipTest.lastLog >= 250)
+        {
+            g_noclipTest.lastLog = GetTickCount();
+            float after[3];
+            Virtual<FnGetCenterSphere>(hitman, VT_GET_CENTER_SPHERE)(hitman, mat, after, size);
+            Log::Write("No clip test: feet asked y %.1f, centre before y %.1f, after y %.1f (x %.0f z %.0f)",
+                       g_noclip.feet[1], centre[1], after[1], after[0], after[2]);
+        }
     }
 
     // The value stored right after the entry's name in ZCheatMenu::Initialize:
@@ -421,6 +527,34 @@ bool Player::Install()
     }
     if (!g_sceneNameSlot)
         Log::Write("Player: no scene name: remembered places are kept for the mission only");
+
+    // ZHM3GameData::GetDifficultySettings(out): mov eax, [ecx+difficulty] / mov ecx,
+    // [ecx+settings] / push esi / mov esi, [esp+8] / push eax / push esi / call Copy.
+    // Copy: mov eax, [esp+8] / imul eax, eax, block / push esi / lea esi, [eax+ecx+first].
+    // FallingDamageMultiplier's offset is the one the difficulty XML reader writes it to.
+    static const char FALL_NAME[] = "FallingDamageMultiplier";
+    const uint8_t* get = Pattern::Find(image, "8B 81 ?? ?? 00 00 8B 89 ?? ?? 00 00 56 8B 74 24 08 50 56 E8 ?? ?? ?? ?? 8B C6 5E C2 04 00",
+                                       "ZHM3GameData::GetDifficultySettings");
+    const uint8_t* name = Pattern::FindBytes(image, std::span(reinterpret_cast<const uint8_t*>(FALL_NAME), sizeof(FALL_NAME)));
+    if (get && name)
+    {
+        const uint8_t* copy = Pattern::RelativeTarget(get + 19);
+        const uintptr_t at = reinterpret_cast<uintptr_t>(name);
+        const uint8_t compare[] = {0xBE, uint8_t(at), uint8_t(at >> 8), uint8_t(at >> 16), uint8_t(at >> 24),
+                                   0xB9, uint8_t(sizeof(FALL_NAME)), 0, 0, 0, 0x33, 0xDB, 0xF3, 0xA6};
+        const uint8_t* reader = Pattern::FindBytes(image, compare);
+        if (copy[4] == 0x69 && copy[5] == 0xC0 && copy[11] == 0x8D && copy[12] == 0x74 && reader &&
+            reader[0x19] == 0x83 && reader[0x1A] == 0xC1)
+        {
+            g.difficultyIndex = *reinterpret_cast<const uint32_t*>(get + 2);
+            g.difficultySettings = *reinterpret_cast<const uint32_t*>(get + 8);
+            g.difficultyBlock = *reinterpret_cast<const uint32_t*>(copy + 6);
+            g.difficultyFirst = copy[14];
+            g.fallDamage = reader[0x1B];
+        }
+    }
+    if (!g.fallDamage)
+        Log::Write("Player: difficulty settings not found: no clip keeps fall damage");
 
     g_available = g.godMode && g.invisible;
     return g_available;
