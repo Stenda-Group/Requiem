@@ -413,7 +413,7 @@ namespace Requiem.Launcher.Hd
 
         private static void Write(string game, Item item, Picture colour, Picture alpha, int max, Manifest manifest)
         {
-            byte[] dds = Finish.Make(item.Kind, item.Rgba, colour, alpha, max, 1);
+            byte[] dds = Finish.Make(item.Kind, item.Rgba, colour, alpha, max, 1, item.Texture.Hash);
             string path = Path.Combine(Replace(game), item.Texture.FileName);
             string temp = path + ".tmp";
             File.WriteAllBytes(temp, dds);

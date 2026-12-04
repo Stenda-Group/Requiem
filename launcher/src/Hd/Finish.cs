@@ -29,11 +29,11 @@ namespace Requiem.Launcher.Hd
 
         public static readonly Dictionary<Kind, int> KINDS = new Dictionary<Kind, int>
         {
-            [Kind.Colour] = 1,
-            [Kind.Normal] = 1,
-            [Kind.Alpha] = 1,
-            [Kind.AlphaMap] = 1,
-            [Kind.Cutout] = 1,
+            [Kind.Colour] = 2, // 2: grain put back region by region, fine grain on skin and cloth
+            [Kind.Normal] = 2,
+            [Kind.Alpha] = 2,
+            [Kind.AlphaMap] = 2,
+            [Kind.Cutout] = 2,
             [Kind.Flat] = 1,
             [Kind.Bump] = 1,
         };
@@ -110,8 +110,9 @@ namespace Requiem.Launcher.Hd
         public static int Margin(Picture p) => Math.Min(12, Math.Min(p.Width, p.Height));
 
         // The DDS file of a texture. "colour" and "alpha" are Real-ESRGAN's pictures (padding
-        // removed), or null where it was not used or failed.
-        public static byte[] Make(Kind kind, Picture rgba, Picture colour, Picture alpha, int max, int workers)
+        // removed), or null where it was not used or failed. "seed": the texture's hash, so that
+        // its fine grain comes out the same on every PC.
+        public static byte[] Make(Kind kind, Picture rgba, Picture colour, Picture alpha, int max, int workers, ulong seed)
         {
             Size(rgba.Width, rgba.Height, max, out int w, out int h);
             Picture rgb = rgba.Rgb();
@@ -120,7 +121,10 @@ namespace Requiem.Launcher.Hd
                 result = rgb.Resize(w, h);
             else
             {
-                result = RestoreGrain(KeepColours(colour, rgb), rgb).Resize(w, h);
+                result = RestoreGrain(KeepColours(colour, rgb), rgb);
+                if (kind == Kind.Colour)
+                    result = FineGrain(result, rgb, seed);
+                result = result.Resize(w, h);
                 if (kind == Kind.Normal)
                     Renormalise(result);
             }
@@ -161,27 +165,122 @@ namespace Requiem.Launcher.Hd
             return result;
         }
 
-        // The original's fine grain, put back where Real-ESRGAN wiped it as noise.
+        // How much fine grain a picture has, region by region: the mean over its channels of
+        // the gap to its blur at sigma 1 (as HighFrequencies), smoothed over a few pixels.
+        private static Picture GrainMap(Picture p)
+        {
+            Picture blurred = p.Blur(1f);
+            var map = new Picture(p.Width, p.Height, 1);
+            float[] m = map.Planes[0];
+            for (int c = 0; c < p.Channels; ++c)
+            {
+                float[] a = p.Planes[c], b = blurred.Planes[c];
+                for (int i = 0; i < m.Length; ++i)
+                    m[i] += Math.Abs(a[i] - b[i]) / p.Channels;
+            }
+            return map.Blur(3f);
+        }
+
+        // Below this much grain, a region of the original is smooth: nothing was lost there.
+        private static float Grainy(float original) => Math.Max(0f, Math.Min(1f, original - 1f));
+
+        // The original's fine grain, put back where Real-ESRGAN wiped it as noise. Judged region
+        // by region: on a face or a pair of jeans, the eyes, the hair and the seams stay sharp and
+        // keep the picture's average up (77 to 81 % of the grain kept), while the skin and the
+        // cloth in between come out smooth - a threshold on the whole picture never saw them.
         public static Picture RestoreGrain(Picture enlarged, Picture original)
         {
-            float before = original.HighFrequencies();
-            if (before < 1.5f)
+            float[] before = GrainMap(original).Planes[0];
+            float[] after = GrainMap(enlarged.Shrink(original.Width, original.Height)).Planes[0];
+            var weight = new Picture(original.Width, original.Height, 1);
+            float[] wt = weight.Planes[0];
+            bool any = false;
+            for (int i = 0; i < wt.Length; ++i)
+            {
+                float ratio = after[i] / (before[i] + 0.5f);
+                wt[i] = Math.Max(0f, Math.Min(1f, (0.85f - ratio) / 0.85f * 1.2f)) * Grainy(before[i]);
+                any |= wt[i] > 0;
+            }
+            if (!any)
                 return enlarged;
-            float ratio = enlarged.Shrink(original.Width, original.Height).HighFrequencies() / before;
-            if (ratio >= 0.7f)
-                return enlarged;
+            float[] w = weight.Resize(enlarged.Width, enlarged.Height).Planes[0];
             Picture plain = original.Resize(enlarged.Width, enlarged.Height);
             Picture blurred = plain.Blur(enlarged.Width / (float)original.Width);
-            float weight = Math.Min(1f, (0.85f - ratio) / 0.85f * 1.2f);
             var result = new Picture(enlarged.Width, enlarged.Height, enlarged.Channels);
             for (int c = 0; c < result.Channels; ++c)
             {
                 float[] e = enlarged.Planes[c], p = plain.Planes[c], b = blurred.Planes[c], r = result.Planes[c];
                 for (int i = 0; i < r.Length; ++i)
-                    r[i] = e[i] + (p[i] - b[i]) * weight;
+                    r[i] = e[i] + (p[i] - b[i]) * Math.Max(0f, Math.Min(1f, w[i]));
             }
             result.ClampAll();
             return result;
+        }
+
+        public const float FINE_GRAIN = 1.0f; // the lost grain given back as fine grain: DXT1 eats part of it
+
+        // What remains lost after RestoreGrain is grain finer than the original's pixels: the
+        // original cannot give it back, so it is drawn - a fixed noise, as fine as the new pixels,
+        // as strong as what is missing there, in light only (the colours keep their hue). It is
+        // what keeps a face from looking waxy up close. Opaque pictures only: noise in a normal
+        // map or an alpha would be relief or holes, not grain.
+        public static Picture FineGrain(Picture enlarged, Picture original, ulong seed)
+        {
+            float[] before = GrainMap(original).Planes[0];
+            float[] after = GrainMap(enlarged.Shrink(original.Width, original.Height)).Planes[0];
+            var lost = new Picture(original.Width, original.Height, 1);
+            float[] l = lost.Planes[0];
+            bool any = false;
+            for (int i = 0; i < l.Length; ++i)
+            {
+                l[i] = Math.Max(0f, before[i] - after[i]) * Grainy(before[i]);
+                any |= l[i] > 0;
+            }
+            if (!any)
+                return enlarged;
+            float[] amount = lost.Resize(enlarged.Width, enlarged.Height).Planes[0];
+            float[] noise = Noise(enlarged.Width, enlarged.Height, seed);
+            var result = new Picture(enlarged.Width, enlarged.Height, enlarged.Channels);
+            int n = enlarged.Channels;
+            for (int i = 0; i < noise.Length; ++i)
+            {
+                float light = 1f;
+                for (int c = 0; c < n; ++c)
+                    light += enlarged.Planes[c][i] / n;
+                // mean of |x| to standard deviation: x 1.25
+                float grain = noise[i] * Math.Max(0f, amount[i]) * FINE_GRAIN * 1.25f / light;
+                for (int c = 0; c < n; ++c)
+                    result.Planes[c][i] = enlarged.Planes[c][i] * (1f + grain);
+            }
+            result.ClampAll();
+            return result;
+        }
+
+        // A Gaussian noise of standard deviation 1, slightly softened (sigma 0.6), drawn from the
+        // seed alone (SplitMix64 and Box-Muller): the same picture on every PC and every run.
+        private static float[] Noise(int width, int height, ulong seed)
+        {
+            var noise = new Picture(width, height, 1);
+            float[] v = noise.Planes[0];
+            ulong state = seed;
+            double Next()
+            {
+                ulong z = state += 0x9E3779B97F4A7C15UL;
+                z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
+                z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
+                z ^= z >> 31;
+                return ((z >> 11) + 0.5) / 9007199254740992.0; // in (0, 1)
+            }
+            for (int i = 0; i < v.Length; ++i)
+                v[i] = (float)(Math.Sqrt(-2 * Math.Log(Next())) * Math.Cos(2 * Math.PI * Next()));
+            v = noise.Blur(0.6f).Planes[0];
+            double sum = 0;
+            foreach (float x in v)
+                sum += x * (double)x;
+            float scale = (float)(1 / Math.Sqrt(sum / v.Length + 1e-12));
+            for (int i = 0; i < v.Length; ++i)
+                v[i] *= scale;
+            return v;
         }
 
         // Real-ESRGAN treats a normal map as colours and shortens its vectors.
