@@ -18,6 +18,7 @@
 #include "Render.h"
 #include "Settings.h"
 #include "UiScale.h"
+#include "Update.h"
 #include "Videos.h"
 
 #include <windows.h>
@@ -107,6 +108,7 @@ extern "C" __declspec(dllexport) void __cdecl RequiemStart()
     FreeCam::Install();
     Videos::Install();
     Mods::Load();
+    Update::Install();
 }
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID)

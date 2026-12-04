@@ -89,7 +89,7 @@ void Config::Load(const std::wstring& folder)
     s.detailDistance = ReadInt(L"Graphics", L"detail_distance_percent", int(s.detailDistance * 100.f)) / 100.f;
     s.replaceTextures = ReadInt(L"Textures", L"replace", s.replaceTextures) != 0;
     s.dumpTextures = ReadInt(L"Textures", L"dump", s.dumpTextures) != 0;
-    s.textureBudget = ReadInt(L"Textures", L"budget_mb", s.textureBudget);
+    s.textureBudget = ReadInt(L"Textures", L"video_budget_mb", s.textureBudget);
     s.skipVideos = ReadText(L"Videos", L"skip", s.skipVideos);
     s.godMode = ReadInt(L"Player", L"god_mode", s.godMode) != 0;
     s.invisible = ReadInt(L"Player", L"invisible", s.invisible) != 0;
@@ -101,6 +101,7 @@ void Config::Load(const std::wstring& folder)
     s.freeCamSpeed = ReadFloat(L"Player", L"free_camera_speed", s.freeCamSpeed);
     s.freeCamSensitivity = ReadFloat(L"Player", L"free_camera_sensitivity", s.freeCamSensitivity);
     s.freeCamFreeze = ReadInt(L"Player", L"free_camera_freeze", s.freeCamFreeze) != 0;
+    s.checkUpdates = ReadInt(L"Update", L"check", s.checkUpdates) != 0;
     s.gamepad = ReadInt(L"Gamepad", L"enabled", s.gamepad) != 0;
     s.gamepadLookSpeed = ReadInt(L"Gamepad", L"look_speed_percent", s.gamepadLookSpeed);
     s.gamepadInvertY = ReadInt(L"Gamepad", L"invert_y", s.gamepadInvertY) != 0;
@@ -143,7 +144,7 @@ void Config::Save()
     WriteValue(L"Graphics", L"detail_distance_percent", std::to_wstring(int(s.detailDistance * 100.f + 0.5f)));
     WriteValue(L"Textures", L"replace", s.replaceTextures ? L"1" : L"0");
     WriteValue(L"Textures", L"dump", s.dumpTextures ? L"1" : L"0");
-    WriteValue(L"Textures", L"budget_mb", std::to_wstring(s.textureBudget));
+    WriteValue(L"Textures", L"video_budget_mb", std::to_wstring(s.textureBudget));
     WriteValue(L"Videos", L"skip", Wide(s.skipVideos));
     WriteValue(L"Player", L"god_mode", s.godMode ? L"1" : L"0");
     WriteValue(L"Player", L"invisible", s.invisible ? L"1" : L"0");
@@ -164,6 +165,7 @@ void Config::Save()
     WriteValue(L"Gamepad", L"enabled", s.gamepad ? L"1" : L"0");
     WriteValue(L"Gamepad", L"look_speed_percent", std::to_wstring(s.gamepadLookSpeed));
     WriteValue(L"Gamepad", L"invert_y", s.gamepadInvertY ? L"1" : L"0");
+    WriteValue(L"Update", L"check", s.checkUpdates ? L"1" : L"0");
     WriteValue(L"Actors", L"labels", s.actorLabels ? L"1" : L"0");
     swprintf_s(number, L"%.0f", s.actorLabelRange);
     WriteValue(L"Actors", L"label_range", number);

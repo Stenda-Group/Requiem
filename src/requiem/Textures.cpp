@@ -9,15 +9,34 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
 namespace
 {
-    // Private data attached to the game's textures: "seen" (the hash, the work is done)
-    // and the replacement (an IUnknown: released with the texture).
+    // Private data attached to the game's textures: its hash, once identified (0 for a
+    // texture that has no replacement).
     const GUID GUID_SEEN = {0x5265716d, 0x6969, 0x4e01, {0x9a, 0x01, 0x52, 0x45, 0x51, 0x55, 0x49, 0x45}};
-    const GUID GUID_REPLACEMENT = {0x5265716d, 0x6969, 0x4e02, {0x9a, 0x02, 0x52, 0x45, 0x51, 0x55, 0x49, 0x45}};
+
+    // The replacements loaded, one per hash, in video memory only (D3DPOOL_DEFAULT): a
+    // managed texture keeps a copy in the game's own memory, and the game is a 32-bit
+    // program with 2 GB of it. Video memory is lost on a Reset, so they are all released
+    // before one and loaded again when next bound; one that has not been bound for a
+    // minute (a mission left behind) is released too.
+    struct Loaded
+    {
+        IDirect3DTexture9* texture = nullptr;
+        double megabytes = 0.0;
+        DWORD lastUsed = 0;
+    };
+    std::unordered_map<uint64_t, Loaded> g_loaded;
+    std::unordered_set<uint64_t> g_broken; // files that could not be loaded: not tried again
+    DWORD g_frameStart = 0;                // GetTickCount at the start of this frame; also the time a
+                                           // texture is stamped with when bound (never later than
+                                           // g_frameStart: the unsigned difference would wrap)
+    constexpr DWORD IDLE_RELEASE_MS = 60000;
+    constexpr DWORD RECENT_MS = 2000; // bound this recently: never released to make room
 
     std::mutex g_lock;
     std::wstring g_dumpFolder, g_replaceFolder;
@@ -192,7 +211,7 @@ namespace
     }
 
     // A DDS file (DXT1/3/5 or an uncompressed format of the table, with its mip levels)
-    // as a managed texture.
+    // as a texture in video memory: filled in system memory, then copied by UpdateTexture.
     IDirect3DTexture9* Load(IDirect3DDevice9* device, uint64_t hash, double& megabytes)
     {
         const std::wstring path = g_replaceFolder + L"\\" + HashName(hash);
@@ -211,8 +230,8 @@ namespace
         }
         const uint32_t levels = (std::max)(1u, header->mipMapCount);
         IDirect3DTexture9* texture = nullptr;
-        if (FAILED(device->CreateTexture(header->width, header->height, levels, 0, layout->format, D3DPOOL_MANAGED,
-                                         &texture, nullptr)))
+        if (FAILED(device->CreateTexture(header->width, header->height, levels, 0, layout->format,
+                                         D3DPOOL_SYSTEMMEM, &texture, nullptr)))
         {
             Log::Write("Texture %016llx: CreateTexture failed (%ux%u)", static_cast<unsigned long long>(hash),
                        header->width, header->height);
@@ -242,7 +261,109 @@ namespace
             width = (std::max)(1u, width / 2);
             height = (std::max)(1u, height / 2);
         }
+        IDirect3DTexture9* video = nullptr;
+        HRESULT hr = device->CreateTexture(header->width, header->height, levels, 0, layout->format,
+                                           D3DPOOL_DEFAULT, &video, nullptr);
+        if (SUCCEEDED(hr))
+            hr = device->UpdateTexture(texture, video);
+        texture->Release();
+        if (FAILED(hr))
+        {
+            Log::Write("Texture %016llx: no room in video memory (0x%08lX)", static_cast<unsigned long long>(hash),
+                       static_cast<unsigned long>(hr));
+            if (video)
+                video->Release();
+            return nullptr;
+        }
         megabytes = (file.size() - 4 - sizeof(DdsHeader)) / (1024.0 * 1024.0);
+        return video;
+    }
+
+    void Release(Loaded& loaded)
+    {
+        if (loaded.texture)
+            loaded.texture->Release();
+        loaded.texture = nullptr;
+        g_stats.replacedMegabytes -= loaded.megabytes;
+        if (g_stats.replaced)
+            --g_stats.replaced;
+    }
+
+    // Makes room for "megabytes" within the budget by releasing the replacements bound
+    // longest ago, never one bound in the last two seconds (it would be wanted again at
+    // once, and loading it back and forth costs far more than the game's own picture).
+    // False if there is no room.
+    bool MakeRoom(double megabytes)
+    {
+        const double budget = Config::Get().textureBudget;
+        while (g_stats.replacedMegabytes + megabytes > budget)
+        {
+            auto oldest = g_loaded.end();
+            for (auto it = g_loaded.begin(); it != g_loaded.end(); ++it)
+                if (g_frameStart - it->second.lastUsed > RECENT_MS &&
+                    (oldest == g_loaded.end() || it->second.lastUsed < oldest->second.lastUsed))
+                    oldest = it;
+            if (oldest == g_loaded.end())
+                return false;
+            Release(oldest->second);
+            g_loaded.erase(oldest);
+            ++g_stats.evicted;
+        }
+        return true;
+    }
+
+    // The replacement of a hash, loaded if need be; nullptr if there is none or no room.
+    IDirect3DTexture9* Replacement(IDirect3DBaseTexture9* original, uint64_t hash)
+    {
+        auto found = g_loaded.find(hash);
+        if (found != g_loaded.end())
+        {
+            found->second.lastUsed = g_frameStart;
+            return found->second.texture;
+        }
+        if (g_broken.count(hash))
+            return nullptr;
+        // The room it will take, from the size of its file: the budget is checked first.
+        WIN32_FILE_ATTRIBUTE_DATA info{};
+        const std::wstring path = g_replaceFolder + L"\\" + HashName(hash);
+        if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &info))
+        {
+            g_broken.insert(hash);
+            return nullptr;
+        }
+        if (!MakeRoom(info.nFileSizeLow / (1024.0 * 1024.0)))
+        {
+            static DWORD lastSaid = 0;
+            ++g_stats.overBudget;
+            if (GetTickCount() - lastSaid > 10000)
+            {
+                lastSaid = GetTickCount();
+                Log::Write("Textures: budget of %d MB reached, the game's own picture is kept for now",
+                           Config::Get().textureBudget);
+            }
+            return nullptr;
+        }
+        IDirect3DDevice9* device = nullptr;
+        original->GetDevice(&device);
+        if (!device)
+            return nullptr;
+        double megabytes = 0.0;
+        IDirect3DTexture9* texture = Load(device, hash, megabytes);
+        device->Release();
+        if (!texture)
+        {
+            g_broken.insert(hash);
+            return nullptr;
+        }
+        Loaded& loaded = g_loaded[hash];
+        loaded.texture = texture;
+        loaded.megabytes = megabytes;
+        loaded.lastUsed = g_frameStart;
+        ++g_stats.replaced;
+        ++g_stats.loads;
+        g_stats.replacedMegabytes += megabytes;
+        if (g_stats.loads <= 400)
+            Log::Write("Texture %016llx loaded (%.1f MB)", static_cast<unsigned long long>(hash), megabytes);
         return texture;
     }
 
@@ -308,42 +429,8 @@ namespace
         if (dump && g_dumped.insert(hash).second)
             Dump(hash, *layout, desc.Width, desc.Height, copy);
 
-        static bool budgetReached = false;
-        if (Config::Get().replaceTextures && g_available.count(hash) && !budgetReached &&
-            g_stats.replacedMegabytes >= Config::Get().textureBudget)
-        {
-            budgetReached = true;
-            ++g_stats.overBudget;
-            Log::Write("Textures: budget of %d MB reached, the next ones keep the game's own picture",
-                       Config::Get().textureBudget);
-        }
-        else if (budgetReached && g_available.count(hash))
-            ++g_stats.overBudget;
-        if (Config::Get().replaceTextures && g_available.count(hash) && !budgetReached)
-        {
-            IDirect3DDevice9* device = nullptr;
-            texture->GetDevice(&device);
-            double megabytes = 0.0;
-            IDirect3DTexture9* replacement = device ? Load(device, hash, megabytes) : nullptr;
-            if (device)
-                device->Release();
-            if (replacement)
-            {
-                // With D3DSPD_IUNKNOWN, the data IS the interface pointer (Direct3D AddRefs
-                // it, and Releases it with the texture), not the address of a pointer.
-                IUnknown* unknown = replacement;
-                if (SUCCEEDED(base->SetPrivateData(GUID_REPLACEMENT, unknown, sizeof(unknown), D3DSPD_IUNKNOWN)))
-                {
-                    ++g_stats.replaced;
-                    g_stats.replacedMegabytes += megabytes;
-                    if (g_stats.replaced <= 400)
-                        Log::Write("Texture %016llx (%ux%u, format %u) replaced (%.1f MB)",
-                                   static_cast<unsigned long long>(hash), desc.Width, desc.Height,
-                                   static_cast<unsigned>(desc.Format), megabytes);
-                }
-                replacement->Release(); // the private data holds it now
-            }
-        }
+        if (!g_available.count(hash))
+            hash = 0; // nothing to put in its place: never looked up again
         guard.unlock();
         MarkSeen(base, hash);
     }
@@ -373,28 +460,75 @@ IDirect3DBaseTexture9* Textures::Substitute(IDirect3DBaseTexture9* texture)
 {
     if (!texture)
         return texture;
-    IUnknown* replacement = nullptr;
-    DWORD size = sizeof(replacement);
-    if (SUCCEEDED(texture->GetPrivateData(GUID_REPLACEMENT, &replacement, &size)) && replacement)
-    {
-        replacement->Release(); // GetPrivateData added a reference; the texture keeps its own
-        if (Config::Get().replaceTextures)
-            return static_cast<IDirect3DBaseTexture9*>(static_cast<IDirect3DTexture9*>(replacement));
-        return texture;
-    }
     uint64_t hash = 0;
-    size = sizeof(hash);
-    if (SUCCEEDED(texture->GetPrivateData(GUID_SEEN, &hash, &size)))
-        return texture;
-    Examine(texture);
-    replacement = nullptr;
-    size = sizeof(replacement);
-    if (SUCCEEDED(texture->GetPrivateData(GUID_REPLACEMENT, &replacement, &size)) && replacement)
+    DWORD size = sizeof(hash);
+    if (FAILED(texture->GetPrivateData(GUID_SEEN, &hash, &size)))
     {
-        replacement->Release();
-        return static_cast<IDirect3DBaseTexture9*>(static_cast<IDirect3DTexture9*>(replacement));
+        Examine(texture);
+        size = sizeof(hash);
+        if (FAILED(texture->GetPrivateData(GUID_SEEN, &hash, &size)))
+            return texture;
     }
-    return texture;
+    if (!hash || !Config::Get().replaceTextures)
+        return texture;
+    std::lock_guard<std::mutex> guard(g_lock);
+    IDirect3DTexture9* replacement = Replacement(texture, hash);
+    return replacement ? replacement : texture;
+}
+
+void Textures::Frame()
+{
+    std::lock_guard<std::mutex> guard(g_lock);
+    g_frameStart = GetTickCount();
+    // Every few seconds, the replacements nobody bound for a minute go (all of them when
+    // the replacement is turned off).
+    static DWORD lastSweep = 0;
+    if (g_frameStart - lastSweep < 5000)
+        return;
+    lastSweep = g_frameStart;
+    // Every half minute, the game's address space next to the replacements in video memory.
+    static DWORD lastReport = 0;
+    if (g_frameStart - lastReport >= 30000)
+    {
+        lastReport = g_frameStart;
+        MEMORYSTATUSEX memory{};
+        memory.dwLength = sizeof(memory);
+        if (GlobalMemoryStatusEx(&memory))
+            Log::Write("Memory: %llu MB of the game's %llu MB of address space used; HD textures: %u in video "
+                       "memory (%.0f MB), %u loaded, %u released early",
+                       (memory.ullTotalVirtual - memory.ullAvailVirtual) >> 20, memory.ullTotalVirtual >> 20,
+                       g_stats.replaced, g_stats.replacedMegabytes, g_stats.loads, g_stats.evicted);
+    }
+    const bool off = !Config::Get().replaceTextures;
+    for (auto it = g_loaded.begin(); it != g_loaded.end();)
+        if (off || g_frameStart - it->second.lastUsed > IDLE_RELEASE_MS)
+        {
+            Release(it->second);
+            it = g_loaded.erase(it);
+        }
+        else
+            ++it;
+}
+
+void Textures::BeforeReset(IDirect3DDevice9* device)
+{
+    // A texture still bound holds a reference of the device's: unbind them all (the
+    // pixel stages and the four vertex ones), or the Reset would fail.
+    if (device)
+    {
+        for (DWORD stage = 0; stage < 16; ++stage)
+            device->SetTexture(stage, nullptr);
+        for (DWORD stage = D3DVERTEXTEXTURESAMPLER0; stage <= D3DVERTEXTEXTURESAMPLER3; ++stage)
+            device->SetTexture(stage, nullptr);
+    }
+    std::lock_guard<std::mutex> guard(g_lock);
+    if (!g_loaded.empty())
+        Log::Write("Textures: %zu replacement(s) released for the Reset, loaded again when used", g_loaded.size());
+    for (auto& entry : g_loaded)
+        Release(entry.second);
+    g_loaded.clear();
+    g_stats.replacedMegabytes = 0.0;
+    g_stats.replaced = 0;
 }
 
 Textures::Stats Textures::GetStats()

@@ -12,6 +12,7 @@
 #include "Actors.h"
 #include "Fxaa.h"
 #include "Gamepad.h"
+#include "Update.h"
 #include "FreeCam.h"
 #include "Mods.h"
 
@@ -414,6 +415,23 @@ namespace
         else
             Pill("Unknown build", WARNING);
 
+        {
+            const Update::State update = Update::Get();
+            switch (update.stage)
+            {
+            case Update::Stage::Available:
+                Row("Update", "Requiem %s is out (About tab)", update.latest.c_str());
+                Pill("New version", WARNING);
+                break;
+            case Update::Stage::Installed:
+                Row("Update", "Requiem %s installed: restart the game", update.latest.c_str());
+                Pill("Restart", GOOD);
+                break;
+            default:
+                break;
+            }
+        }
+
         SectionTitle("Renderer");
         Row("Graphics card", "%s", render.adapter.c_str());
         Row("Resolution", "%u × %u", render.width, render.height);
@@ -439,7 +457,7 @@ namespace
         {
             const Textures::Stats t = Textures::GetStats();
             if (Config::Get().replaceTextures && t.available)
-                Row("HD textures", "%u in use (%.0f MB)%s", t.replaced, t.replacedMegabytes,
+                Row("HD textures", "%u in video memory (%.0f MB)%s", t.replaced, t.replacedMegabytes,
                     t.overBudget ? ", budget reached" : "");
             else
                 Row("HD textures", "%s", t.available ? "Off" : "None installed");
@@ -615,11 +633,13 @@ namespace
             const Textures::Stats t = Textures::GetStats();
             ImGui::SameLine();
             char text[96];
-            sprintf_s(text, "%u in use, %.0f MB, %u available", t.replaced, t.replacedMegabytes, t.available);
+            sprintf_s(text, "%u in video memory, %.0f MB, %u available", t.replaced, t.replacedMegabytes,
+                      t.available);
             Pill(text, RED_SOFT);
         }
         Note("Pictures from Requiem\\textures\\replace (made by tools\\textures_hd.py) in place of the "
-             "game's own. Turning them off takes effect on the textures the game loads next.");
+             "game's own, up to 2048 px. They live in video memory only, within [Textures] "
+             "video_budget_mb, and take nothing from the game's 2 GB. Applies at once.");
         ImGui::Checkbox("Dump the textures the game uses", &settings.dumpTextures);
         Note("Writes each texture once to Requiem\\textures\\dump, for tools\\textures_hd.py. "
              "Takes effect the next time the game starts.");
@@ -1001,6 +1021,9 @@ namespace
         if (ImGui::Checkbox("Keep running in the background", &settings.runInBackground))
             Game::RunInBackground(settings.runInBackground);
         Note("By default the game pauses as soon as its window loses focus.");
+        ImGui::Checkbox("Check for updates at start-up", &settings.checkUpdates);
+        Note("Reads Requiem's latest release on GitHub, a few seconds after the game starts; nothing is "
+             "sent. A new version is shown in Overview and installed from About.");
         ImGui::Checkbox("Unlock every mission", &settings.unlockMissions);
         Note("The mission list shows all thirteen missions, whatever the profile has completed. "
              "Nothing is written to the profile. Takes effect the next time the list opens.");
@@ -1106,10 +1129,52 @@ namespace
         Note("A mod SDK and remaster for Hitman: Blood Money (2006): modern resolutions, widescreen field of "
              "view, an in-game menu, and the groundwork for everything that comes next.");
 
+        SectionTitle("Updates");
+        {
+            const Update::State update = Update::Get();
+            switch (update.stage)
+            {
+            case Update::Stage::Off:
+                Row("Status", "Not checked (turned off in Settings)");
+                break;
+            case Update::Stage::Checking:
+                Row("Status", "Checking…");
+                break;
+            case Update::Stage::UpToDate:
+                if (update.error.empty())
+                    Row("Status", "Up to date");
+                else
+                    Row("Status", "Not checked: %s", update.error.c_str());
+                break;
+            case Update::Stage::Available:
+            case Update::Stage::Failed:
+                Row("Status", "Requiem %s is out (this is %s)", update.latest.c_str(), update.current.c_str());
+                if (update.stage == Update::Stage::Failed)
+                    Row("Last try", "%s", update.error.c_str());
+                if (update.installable && PrimaryButton("Install"))
+                    Update::Download();
+                if (update.installable)
+                    ImGui::SameLine();
+                if (SecondaryButton("Release page"))
+                    Update::OpenPage();
+                Note("Install downloads the two DLLs of the release, checks each against the SHA-256 of its "
+                     "notes and puts them in place. The game in progress is not touched: the new version "
+                     "runs from the next start.");
+                break;
+            case Update::Stage::Downloading:
+                Row("Status", "Installing Requiem %s…", update.latest.c_str());
+                break;
+            case Update::Stage::Installed:
+                Row("Status", "Requiem %s installed: it runs from the next start", update.latest.c_str());
+                break;
+            }
+        }
+
         SectionTitle("Built with");
         Row("ReHitman", "reverse-engineering reference, used with its authors' permission");
         Row("MinHook", "function hooking (BSD 2-Clause)");
         Row("Dear ImGui", "this menu (MIT)");
+        Row("nlohmann/json", "reading the release list (MIT)");
 
         SectionTitle("Notice");
         Note("Requiem is a fan project. It is not affiliated with or endorsed by IO Interactive. "

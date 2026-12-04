@@ -173,6 +173,7 @@ namespace
             Mods::Frame();
             Display::BeforeFrame(engine);
             Detail::Frame(engine);
+            Textures::Frame();
             Gamepad::Frame();
             IDirect3DSurface9* backBuffer = nullptr;
             chain->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &backBuffer);
@@ -242,6 +243,7 @@ namespace
         if (parameters)
             LogParameters("Reset requested", *parameters);
         Fxaa::BeforeReset();
+        Textures::BeforeReset(device);
         const HRESULT hr = o_Reset(device, parameters);
         if (SUCCEEDED(hr) && parameters)
         {

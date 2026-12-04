@@ -5,9 +5,10 @@
 // mission and on every machine. Then:
 //  - dump: it is written to Requiem\textures\dump\<hash>.dds, as the game holds it;
 //  - replace: if Requiem\textures\replace\<hash>.dds exists, that file is loaded and
-//    bound in its place from then on (the game's own texture is left untouched).
-// Both are remembered on the texture itself (private data), so the work is done once
-// per texture, and a replacement is released together with the texture it stands for.
+//    bound in its place (the game's own texture is left untouched).
+// The hash is remembered on the texture itself (private data), so the work is done once
+// per texture. Replacements live in video memory only, one per hash, within
+// [Textures] budget_mb: none of it is taken from the game's 2 GB of address space.
 #pragma once
 #include <d3d9.h>
 
@@ -18,13 +19,21 @@ namespace Textures
     // The texture to bind instead of "texture" (itself when there is nothing to do).
     IDirect3DBaseTexture9* Substitute(IDirect3DBaseTexture9* texture);
 
+    // At the start of every frame: releases the replacements no longer used.
+    void Frame();
+
+    // Before IDirect3DDevice9::Reset: video memory textures must all be released.
+    void BeforeReset(IDirect3DDevice9* device);
+
     struct Stats
     {
         unsigned seen = 0;       // textures identified
         unsigned dumped = 0;     // written to the dump folder
-        unsigned replaced = 0;   // bound to a replacement
+        unsigned replaced = 0;   // replacements in video memory now
+        unsigned loads = 0;      // replacements loaded since the start
+        unsigned evicted = 0;    // released early to make room within the budget
         unsigned available = 0;  // files in the replace folder
-        unsigned overBudget = 0; // replacements left out by [Textures] budget_mb
+        unsigned overBudget = 0; // binds that kept the game's picture for want of room
         double replacedMegabytes = 0.0;
     };
     Stats GetStats();

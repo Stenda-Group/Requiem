@@ -44,6 +44,13 @@ if(NOT imgui_POPULATED)
     FetchContent_Populate(imgui)
 endif()
 
+# nlohmann/json (MIT): the release list of the update check.
+FetchContent_Declare(json URL https://github.com/nlohmann/json/releases/download/v3.11.3/include.zip)
+FetchContent_GetProperties(json)
+if(NOT json_POPULATED)
+    FetchContent_Populate(json)
+endif()
+
 # ---------------------------------------------------------------- nvCPL.dll
 add_library(Loader SHARED src/loader/nvCPL.cpp src/loader/nvCPL.def)
 set_target_properties(Loader PROPERTIES OUTPUT_NAME "nvCPL")
@@ -71,6 +78,7 @@ add_library(Requiem SHARED
     src/requiem/Fxaa.cpp
     src/requiem/Detail.cpp
     src/requiem/Gamepad.cpp
+    src/requiem/Update.cpp
     ${minhook_SOURCE_DIR}/src/buffer.c
     ${minhook_SOURCE_DIR}/src/hook.c
     ${minhook_SOURCE_DIR}/src/trampoline.c
@@ -87,8 +95,9 @@ target_include_directories(Requiem PRIVATE
     ${minhook_SOURCE_DIR}/include
     ${imgui_SOURCE_DIR}
     ${imgui_SOURCE_DIR}/backends
+    ${json_SOURCE_DIR}/include
 )
-target_link_libraries(Requiem PRIVATE d3d9 dxguid user32 gdi32)
+target_link_libraries(Requiem PRIVATE d3d9 dxguid user32 gdi32 winhttp bcrypt shell32)
 target_link_options(Requiem PRIVATE /MAP)
 # Third-party sources keep their own warnings.
 set_source_files_properties(

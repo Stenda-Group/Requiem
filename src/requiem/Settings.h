@@ -23,7 +23,7 @@ struct Settings
 
     // [Textures]
     bool replaceTextures = true;   // bind Requiem\textures\replace\<hash>.dds in place of the game's texture
-    int textureBudget = 768;       // MB of replacements at most (the game has 2 GB of address space)
+    int textureBudget = 2048;      // MB of video memory for replacements at most
     bool dumpTextures = false;     // write every texture the game binds to Requiem\textures\dump
 
     // [Player] (taken from the game's own cheat menu)
@@ -44,6 +44,9 @@ struct Settings
     // [Actors]
     bool actorLabels = false;      // every actor's name over his head, in the world
     float actorLabelRange = 40.f;  // metres
+
+    // [Update]
+    bool checkUpdates = true;      // read the latest GitHub release at start-up
 
     // [Gamepad]
     bool gamepad = true;           // an XInput controller plays the game as keyboard and mouse

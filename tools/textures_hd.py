@@ -6,6 +6,7 @@ binds in place of the game's texture from the next start.
 
     python tools\\textures_hd.py                     # Real-ESRGAN x4 (realesrgan-ncnn-vulkan)
     python tools\\textures_hd.py --tint              # test: Lanczos x2 tinted red, to see what is replaced
+    python tools\\textures_hd.py --upgrade           # redo those made under a lower --max
     python tools\\textures_hd.py --max 2048 --min 32 --only 1a2b3c… --force
 
 - Colour goes through Real-ESRGAN (realesrgan-x4plus). Alpha goes through it too, on its
@@ -29,13 +30,15 @@ binds in place of the game's texture from the next start.
   along their principal axis, then the two end colours are refined by least squares
   (cluster fit). Same size and same cost in game, about 2 dB better than Pillow's
   encoder (a third less compression error), measured on the game's own textures.
-  The game is a 32-bit program: --max caps the size (1024 by default: the game has 2 GB of address space).
+  --max caps the size (2048 by default). Requiem keeps the replacements in video memory
+  only, so their size no longer weighs on the game's 2 GB of address space.
 - Textures too small to gain anything (--min, 32 px by default), thin ones (a side under
   16 px: gradients and lookup tables, which are data) and formats Pillow does not read
   (A8, palettes) are skipped.
 - Every Real-ESRGAN output is checked against its input: the program sometimes writes a
   black picture without an error. A failed one is redone alone, then enlarged plainly.
-- A replacement already present is kept unless --force is given.
+- A replacement already present is kept unless --force is given; --upgrade redoes only
+  those smaller than --max now allows (made under an older, lower cap).
 
 The pictures belong to IO Interactive: neither the dump nor the replacements go into
 the repository.
@@ -380,10 +383,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--game", type=Path, default=GAME)
     parser.add_argument("--tint", action="store_true", help="test: Lanczos x2 tinted red instead of Real-ESRGAN")
-    parser.add_argument("--max", type=int, default=1024, help="largest side of a replacement")
+    parser.add_argument("--max", type=int, default=2048, help="largest side of a replacement")
     parser.add_argument("--min", type=int, default=32, help="smaller textures are skipped")
     parser.add_argument("--only", nargs="*", default=[], help="hashes to process (default: all)")
     parser.add_argument("--force", action="store_true", help="redo replacements that already exist")
+    parser.add_argument("--upgrade", action="store_true",
+                        help="redo the replacements smaller than --max now allows")
     parser.add_argument("--batch", type=int, default=40, help="textures per Real-ESRGAN run")
     args = parser.parse_args()
 
@@ -398,11 +403,17 @@ def main() -> int:
     for source in sorted(dump.glob("*.dds")):
         if args.only and source.stem not in args.only:
             continue
-        if (replace / source.name).exists() and not args.force:
-            continue
+        existing = replace / source.name
         try:
             with Image.open(source) as image:
                 image.load()
+                if existing.exists() and not args.force:
+                    if not args.upgrade:
+                        continue
+                    with existing.open("rb") as file:
+                        height, width = struct.unpack_from("<II", file.read(20), 12)
+                    if max(width, height) >= min(args.max, max(image.size) * 4):
+                        continue
                 # Gradients and lookup tables (1 x 256 ramps…) are data, not pictures.
                 if max(image.size) < args.min or min(image.size) < 16:
                     skipped += 1

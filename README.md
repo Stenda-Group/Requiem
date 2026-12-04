@@ -46,7 +46,8 @@ and an in-game menu, without touching a single game file.**
   its content. `tools\textures_hd.py` makes the replacements: Real-ESRGAN × 4 on colour *and* alpha, with the
   original colours kept, the fine grain (grass, gravel, plaster) that the model smooths away put back, seamless
   tiling, sharp cut-outs that do not thin out in the distance, full mip chains, and its own DXT encoder (about
-  2 dB better than Pillow's on colour, 8 dB on alpha, at the same size and the same cost in game).
+  2 dB better than Pillow's on colour, 8 dB on alpha, at the same size and the same cost in game). Up to
+  **2048 px**: they live in video memory only, so they take nothing from the 2 GB the 32-bit game has.
 - 🔓 **Every mission from the list**, whatever the profile's progress — nothing is written to the profile.
 - 🕴️ **Player options** — god mode, invisibility, infinite ammo, no reloading, **no clip**, game speed and slow
   motion, every weapon, teleport where the camera looks, complete the mission — each on a key you choose; places
@@ -71,6 +72,7 @@ and an in-game menu, without touching a single game file.**
   at the screen's resolution it covers it exactly, with no display mode change and an instant Alt+Tab.
 - 🪟 **Keep running in the background** — the engine normally pauses as soon as it loses focus.
 - 📸 **Screenshots (F12)** of the final image, menu included, in `Requiem\screenshots\`.
+- 🔄 **Updates itself** from the GitHub releases, from the menu, with each file checked against its SHA-256.
 - 🧩 **No injector, no patched executable.** Requiem loads itself through a DLL the game already looks for.
 - 🔌 **Mods as DLLs.** Every DLL of `Requiem\mods` is loaded at start-up and receives the game's events (mission
   start and end, every frame, an actor killed or knocked out, 47's death) through one plain C header,
@@ -92,24 +94,24 @@ and an in-game menu, without touching a single game file.**
 | **Actors** | Everyone in the mission by a readable name (search by name or group, filter by kind, hide the dead), sorted by distance; for the one selected: kill, knock out, heal, bring to 47, go to them, watch with the free camera; knock out or kill the whole list; names in the world and their range |
 | **Display** | Resolution (the same list as the game's Options menu) with an *Apply* button, the Hor+ switch, anisotropic filtering, HD textures and their dump, and the size of the game's interface (applied at once) |
 | **Videos** | Skip every video, or a list of the ones to skip |
-| **Settings** | Every shortcut key (click, then press the new key), frame counter, menu scale, background running, the controller (on or off, look speed, inverted look, button layout) |
+| **Settings** | Every shortcut key (click, then press the new key), frame counter, menu scale, background running, the update check, the controller (on or off, look speed, inverted look, button layout) |
 | **Console** | Requiem's log, live |
-| **About** | Credits and licences |
+| **About** | Updates (check, install, release page), credits and licences |
 
 Point and click with the **mouse**, scroll with the **wheel**; **Page Up / Page Down** switch tabs, and the arrows and
 **Space** still work. While the menu is open the game receives neither the mouse nor the keyboard.
 
 ## Installing
 
-1. Build it (below), or take `nvCPL.dll` and `Requiem\Requiem.dll` from a build.
-2. Put `nvCPL.dll` next to `HitmanBloodMoney.exe`, and the `Requiem` folder beside it.
+1. Take `requiem-v….zip` from the latest release (or build it, below).
+2. Unzip it into the game folder: `nvCPL.dll` next to `HitmanBloodMoney.exe`, the `Requiem` folder beside it.
 3. Start the game **from Steam** as usual.
 
-To uninstall, delete `nvCPL.dll` and the `Requiem` folder.
+Requiem then keeps itself up to date: a few seconds after the game starts it reads the latest release; a newer one
+is shown in *Overview* and installed from *About* — its two DLLs, each checked against the SHA-256 in the release
+notes, running from the next start. Turn the check off in *Settings*.
 
-> [!TIP]
-> The game's language is a Steam setting, not a game one: *Library → Hitman: Blood Money → Properties → General →
-> Language*.
+To uninstall, delete `nvCPL.dll` and the `Requiem` folder.
 
 ## Settings
 
@@ -122,7 +124,7 @@ Everything is in `Requiem\requiem.ini`, written by the *Settings* tab; the log i
 | `[Display]` | `borderless` | `1` | In a window: no title bar nor frame, centred on the screen |
 | `[Textures]` | `replace` | `1` | Load the HD textures of `Requiem\textures\replace` |
 | `[Textures]` | `dump` | `0` | Write every texture the game draws to `Requiem\textures\dump` |
-| `[Textures]` | `budget_mb` | `768` | Most memory given to HD textures (the game is a 32-bit program) |
+| `[Textures]` | `video_budget_mb` | `2048` | Most video memory given to HD textures; past it, the ones unused longest make room |
 | `[Player]` | `god_mode`, `invisible`, `infinite_ammo`, `infinite_clip` | `0` | Player options, as left in the menu |
 | `[Player]` | `time_scale` | `1` | Game speed |
 | `[Player]` | `slow_motion` | `0.3` | Speed of the slow-motion key |
@@ -139,6 +141,7 @@ Everything is in `Requiem\requiem.ini`, written by the *Settings* tab; the log i
 | `[Graphics]` | `antialiasing` | `1` | FXAA on the scene in missions; `0` to turn it off |
 | `[Graphics]` | `detail_distance_percent` | `200` | Level-of-detail distances in percent of the game's (`100` to `400`) |
 | `[Graphics]` | `shadow_resolution` | `1024` | Size of the character shadow maps: `256` (the game's), `512`, `1024`, `2048` |
+| `[Update]` | `check` | `1` | Read the latest release at start-up (nothing is sent) |
 | `[Gamepad]` | `enabled` | `1` | Play with an XInput controller (Xbox and the like) |
 | `[Gamepad]` | `look_speed_percent` | `100` | Speed of the right stick (`10` to `400`) |
 | `[Gamepad]` | `invert_y` | `0` | Push the right stick up to look down |
@@ -180,8 +183,11 @@ The resolution itself stays where the game keeps it: `Resolution` in `HitmanBloo
   mouse's.
 - **Textures.** `IDirect3DDevice9::SetSamplerState` turns every linear minification filter into an anisotropic
   one. `SetTexture` hashes each texture the first time it is bound (its size, format and first level) and, when
-  `replace\<hash>.dds` exists, binds a MANAGED texture built from it instead — attached to the game's texture so
-  that it dies with it.
+  `replace\<hash>.dds` exists, binds a replacement built from it instead. Replacements are kept once per hash,
+  in video memory only (`D3DPOOL_DEFAULT`, filled through a system-memory copy and `UpdateTexture`): a managed
+  texture would keep a copy in the game's own address space, which a 32-bit program cannot spare. They are
+  released before a `Reset` and loaded again when next bound, and released after a minute unused. Measured in
+  the first mission: 187 MB of HD textures cost the game 16 MB of address space.
 - **Anti-aliasing.** The engine draws its scene into a texture of its own, then copies it with `StretchRect`
   for its effects and draws the interface on top. Requiem runs FXAA (a pixel shader compiled at start-up with
   `d3dcompiler_47.dll`) on that scene just before its first copy in the frame.
@@ -244,11 +250,11 @@ not apply to the Steam build, which is why Requiem only works with byte patterns
 
 ## Roadmap
 
-1. **Foundation** — loader, hooks, menu, pattern scanner. ✅
+1. **Foundation** — loader, hooks, menu, pattern scanner ✅, updates from the GitHub releases ✅.
 2. **Widescreen and 4K** — every resolution ✅, Hor+ ✅, change from the menu ✅, HUD and menus scaled ✅, the
    screen's resolution on first start ✅, mouse in the menu ✅, borderless window ✅, Xbox controller ✅.
 3. **Graphics** — 16× anisotropic filtering ✅, HD texture replacement (dump, upscale, reload) ✅, anti-aliasing
-   (FXAA) ✅, sharper character shadows ✅, level of detail kept farther ✅; next: 2048 px textures for the large surfaces.
+   (FXAA) ✅, sharper character shadows ✅, level of detail kept farther ✅, 2048 px textures in video memory ✅.
 4. **Ray tracing (experimental)** — RTX Remix targets fixed-function DirectX 8/9 games and Blood Money uses
    shaders: to be tried, not promised.
 5. **Mod SDK** — player options ✅, actors ✅, free camera ✅, configurable keys ✅, mods as DLLs with engine
@@ -257,7 +263,8 @@ not apply to the Steam build, which is why Requiem only works with byte patterns
 
 ## Building
 
-Visual Studio 2022 (Build Tools: C++ x86, CMake, Ninja). MinHook 1.3.3 and Dear ImGui 1.91.9 are fetched by CMake.
+Visual Studio 2022 (Build Tools: C++ x86, CMake, Ninja). MinHook 1.3.3, Dear ImGui 1.91.9 and nlohmann/json 3.11.3
+are fetched by CMake.
 
 ```
 tools\build.cmd             build (Release, 32-bit)
@@ -269,12 +276,16 @@ the log; both ini files are put back afterwards. The game must be started by Ste
 direct launch): when Steam asks between *Play* and *Configuration*, choose *Play* and tick *Always use this option*
 once.
 
+`tools\publish.py --notes-file notes.md` publishes a release (VERSION gives the tag; push first): the two DLLs on
+their own for the in-game update, the zip for a first install, their SHA-256 at the end of the notes, and only the
+three latest releases kept. `--dry-run` builds the zip and prints the notes.
+
 ## Credits
 
 - [ReHitman](https://github.com/ReGlacier/ReHitman) — DronCode, crabovwik, Daniel Hunter, Notexe, RealMiamo,
   Pavledev — for the engine's reverse engineering, used with their permission.
 - [MinHook](https://github.com/TsudaKageyu/minhook) (BSD-2-Clause), [Dear ImGui](https://github.com/ocornut/imgui)
-  (MIT).
+  (MIT), [nlohmann/json](https://github.com/nlohmann/json) (MIT).
 
 Requiem is a fan project, not affiliated with or endorsed by IO Interactive. *Hitman* is a trademark of
 IO Interactive A/S; no game file is included or modified.
