@@ -1,9 +1,12 @@
 """Publishes the HD textures on GitHub, as a host for the launcher's download.
 
-    python tools/publish_textures.py [--tag textures-1] [--dry-run]
+    python tools/publish_textures.py --tag textures-<n> [--dry-run]
 
 - the textures are the ones made on this PC, in the game's Requiem\\textures folder
-  (replace\\*.dds and generated.txt);
+  (replace\\*.dds and generated.txt): only those the manifest lists, and only when none is
+  left to make with the current recipe ("Requiem.exe --hd check", from build\\launcher): a
+  pack made before a recipe change shows as missing in every player's launcher (it
+  happened with textures-1, made before the grain fix);
 - GitHub refuses a release file over 2 GiB: they go in two zips of about the same size,
   each one complete on its own (requiem-hd-textures-1.zip, -2.zip), laid out as the
   Requiem folder (textures/replace/...). generated.txt, which tells the launcher the
@@ -19,6 +22,7 @@ import argparse
 import hashlib
 import os
 import pathlib
+import subprocess
 import sys
 import urllib.request
 import zipfile
@@ -32,8 +36,20 @@ DIST = publish.ROOT / "dist"
 PARTS = 2
 
 
+def check():
+    exe = publish.BUILD / "launcher" / "Requiem.exe"
+    r = subprocess.run([str(exe), "--hd", "check", str(GAME)], capture_output=True, text=True)
+    print("check:", r.stdout.strip())
+    if r.returncode != 0:
+        sys.exit("textures are still to make with the current recipe: Requiem.exe --hd generate first")
+
+
 def build():
-    files = sorted((TEXTURES / "replace").glob("*.dds"))
+    lines = (TEXTURES / "generated.txt").read_text(encoding="utf-8").splitlines()[1:]
+    files = sorted(TEXTURES / "replace" / (h + ".dds") for h in {l.split(" ")[0] for l in lines if l.strip()})
+    absent = [f.name for f in files if not f.exists()]
+    if absent:
+        sys.exit(f"{len(absent)} textures of the manifest are missing, {absent[0]} the first")
     total = sum(f.stat().st_size for f in files)
     groups, current, size = [], [], 0
     for f in files:
@@ -86,10 +102,11 @@ def upload(url, path):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--tag", default="textures-1")
+    p.add_argument("--tag", required=True, help="textures-<n>, one more than the last")
     p.add_argument("--dry-run", action="store_true")
     a = p.parse_args()
     DIST.mkdir(exist_ok=True)
+    check()
     paths, count = build()
     lines = [f"`{x.name}` — SHA-256 `{sha256(x)}`" for x in paths]
     notes = (f"The HD textures made by Requiem ({count} of them), where the launcher downloads them from.\n\n"
