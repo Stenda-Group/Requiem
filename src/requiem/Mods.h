@@ -5,7 +5,8 @@
 // filled in from the Flip hook, on the game's thread: mission start and end (47 appears,
 // disappears or changes), every frame, an actor dying or knocked out (a change of
 // m_ActorState between two frames), 47 dying. Every call is guarded: a mod that faults is
-// switched off and written to the log, the game goes on.
+// switched off and written to the log, the game goes on. Since version 3 a mod may also draw
+// on the screen and have a tab in the F9 menu (Overlay.cpp gives it the drawing functions).
 #pragma once
 
 #include <string>
@@ -27,4 +28,14 @@ namespace Mods
         std::string problem;  // why it is not active
     };
     std::vector<Entry> List();
+
+    // The mods with a tab of their own in the F9 menu (OnMenu), in loading order.
+    int MenuCount();
+    std::string MenuName(int index);
+    std::string MenuAbout(int index); // the line under the tab's title
+    void Menu(int index);             // draws the tab (inside the menu's window)
+
+    // Some mod draws on the screen (OnHud); called while Requiem draws its own HUD.
+    bool WantsHud();
+    void Hud(float seconds);
 }

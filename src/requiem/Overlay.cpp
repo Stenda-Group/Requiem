@@ -25,6 +25,8 @@
 #include "Profiles.h"
 #include "BrandLogo.h"
 
+#include "../../sdk/RequiemMod.h"
+
 #include <imgui.h>
 #include <imgui_internal.h> // ImTextCharFromUtf8
 #include <imgui_impl_dx9.h>
@@ -141,12 +143,38 @@ namespace
         g_toastTime = 2.2f;
     }
 
+    // The tabs in their order: Requiem's, with a tab for each mod that has a menu after
+    // "Actors". A mod's tab id is TAB_COUNT + its rank among them.
+    std::vector<int> TabOrder()
+    {
+        std::vector<int> order = {TAB_OVERVIEW, TAB_PLAYER, TAB_ACTORS};
+        for (int i = 0; i < Mods::MenuCount(); ++i)
+            order.push_back(TAB_COUNT + i);
+        for (int tab = TAB_DISPLAY; tab < TAB_COUNT; ++tab)
+            order.push_back(tab);
+        return order;
+    }
+
+    std::string TabName(int tab)
+    {
+        return tab < TAB_COUNT ? TAB_NAMES[tab] : Mods::MenuName(tab - TAB_COUNT);
+    }
+
     void SelectTab(int tab)
     {
         if (tab == g_tab)
             return;
-        g_tab = (tab + TAB_COUNT) % TAB_COUNT;
+        g_tab = tab;
         g_tabAnim = 0.f;
+    }
+
+    // The previous (-1) or next (+1) tab, round.
+    void SelectStep(int step)
+    {
+        const std::vector<int> order = TabOrder();
+        const auto at = std::find(order.begin(), order.end(), g_tab);
+        const int index = at == order.end() ? 0 : int(at - order.begin());
+        SelectTab(order[(index + step + int(order.size())) % int(order.size())]);
     }
 
     std::string KeyName(int vk)
@@ -1450,14 +1478,28 @@ namespace
         ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.f, 0.f, 0.f, 0.f));
         ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(1.f, 1.f, 1.f, 0.04f));
         ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(1.f, 1.f, 1.f, 0.07f));
-        for (int i = 0; i < TAB_COUNT; ++i)
+        if (g_tab >= TAB_COUNT + Mods::MenuCount()) // a mod switched off
+            g_tab = TAB_OVERVIEW;
+        static bool testTabDone = false; // [Overlay] test_tab: the tab asked by an automated test, once
+        if (!testTabDone)
+        {
+            testTabDone = true;
+            for (const int i : TabOrder())
+                if (!Config::Get().overlayTestTab.empty() && TabName(i) == Config::Get().overlayTestTab)
+                    SelectTab(i);
+        }
+        for (const int i : TabOrder())
         {
             const bool selected = i == g_tab;
+            const std::string name = TabName(i);
             ImGui::PushFont(selected ? g_fontBold : g_fontBody);
             ImGui::PushStyleColor(ImGuiCol_Text, selected ? TEXT : MUTED);
-            const float w = ImGui::CalcTextSize(TAB_NAMES[i]).x + em * 1.8f;
+            const float w = ImGui::CalcTextSize(name.c_str()).x + em * 1.8f;
             ImGui::SetCursorScreenPos(ImVec2(x, origin.y));
-            if (ImGui::Selectable(TAB_NAMES[i], selected, 0, ImVec2(w, tabHeight)))
+            ImGui::PushID(i);
+            const bool clicked = ImGui::Selectable(name.c_str(), selected, 0, ImVec2(w, tabHeight));
+            ImGui::PopID();
+            if (clicked)
                 SelectTab(i);
             if (selected)
             {
@@ -1557,11 +1599,17 @@ namespace
         ImGui::Indent(slide + 1.f);
 
         ImGui::PushFont(g_fontTitle);
-        ImGui::TextUnformatted(TAB_NAMES[g_tab]);
+        ImGui::TextUnformatted(TabName(g_tab).c_str());
         ImGui::PopFont();
-        Note(TAB_DESCRIPTIONS[g_tab]);
+        Note(g_tab < TAB_COUNT ? TAB_DESCRIPTIONS[g_tab] : Mods::MenuAbout(g_tab - TAB_COUNT).c_str());
         ImGui::Dummy(ImVec2(0.f, em * 0.2f));
 
+        if (g_tab >= TAB_COUNT)
+        {
+            ImGui::PushID(g_tab);
+            Mods::Menu(g_tab - TAB_COUNT);
+            ImGui::PopID();
+        }
         switch (g_tab)
         {
         case TAB_OVERVIEW: TabOverview(); break;
@@ -2453,16 +2501,17 @@ void Overlay::Draw(IDirect3DDevice9* device)
     const bool previousTab = Pressed(VK_PRIOR, g_previousTabDown);
     const bool nextTab = Pressed(VK_NEXT, g_nextTabDown);
     if (g_open && previousTab)
-        SelectTab(g_tab - 1);
+        SelectStep(-1);
     if (g_open && nextTab)
-        SelectTab(g_tab + 1);
+        SelectStep(1);
 
     CaptureKey();
     // The photo: this frame is drawn without anything of Requiem's but the cinema bars.
     const bool capture = Photo::TakeCaptureFrame();
     if (!g_open && g_openAnim <= 0.f && !settings.showFps && g_noticeTime <= 0.f && g_loadingShown <= 0.f &&
         !Profiles::Hiding() && !Photo::Active() &&
-        !(Player::InMission() && (settings.actorLabels || settings.trespassHud || settings.suspicionHud || settings.ratingHud || settings.instinctEnforcers)))
+        !(Player::InMission() && (settings.actorLabels || settings.trespassHud || settings.suspicionHud || settings.ratingHud || settings.instinctEnforcers)) &&
+        !Mods::WantsHud())
         return;
 
     ImGui_ImplDX9_NewFrame();
@@ -2506,6 +2555,7 @@ void Overlay::Draw(IDirect3DDevice9* device)
     ActorLabels();
     Enforcers();
     StatusHud(dt);
+    Mods::Hud(dt);
     LoadingSpinner(dt);
     if (g_openAnim > 0.f)
         MainWindow(dt);
@@ -2555,4 +2605,207 @@ bool Overlay::CapturingKey()
 bool Overlay::IsOpen()
 {
     return g_open;
+}
+
+// ------------------------------------------------------------------ mods: drawing and menu
+
+namespace
+{
+    ImU32 ModColor(uint32_t color)
+    {
+        return ImU32(color); // REQUIEM_RGBA packs as ImGui's IM_COL32 does
+    }
+
+    ImFont* ModFont(const char* text, int bold)
+    {
+        return bold ? g_fontBold : FontFor(text);
+    }
+
+    int ApiSceneName(char* out, int size)
+    {
+        const std::string scene = Player::InMission() ? Player::SceneName() : std::string();
+        if (out && size > 0)
+            strncpy_s(out, size_t(size), scene.c_str(), _TRUNCATE);
+        return int(scene.size());
+    }
+
+    const char* ApiLanguage()
+    {
+        return Language();
+    }
+
+    void ApiScreenSize(float size[2])
+    {
+        if (!size)
+            return;
+        const ImVec2 display = ImGui::GetIO().DisplaySize;
+        size[0] = display.x;
+        size[1] = display.y;
+    }
+
+    float ApiUiScale()
+    {
+        return UiScale::Current();
+    }
+
+    int ApiHudShown()
+    {
+        return !HudHidden() && UiScale::HudShown() && !Photo::Active() ? 1 : 0;
+    }
+
+    float ApiTextWidth(const char* text, float size, int bold)
+    {
+        if (!text || !*text)
+            return 0.f;
+        return ModFont(text, bold)->CalcTextSizeA(size, FLT_MAX, 0.f, text).x;
+    }
+
+    void ApiDrawString(float x, float y, const char* text, float size, uint32_t color, int bold)
+    {
+        if (text && *text)
+            ImGui::GetBackgroundDrawList()->AddText(ModFont(text, bold), size, ImVec2(x, y), ModColor(color), text);
+    }
+
+    void ApiDrawRect(float x0, float y0, float x1, float y1, uint32_t color)
+    {
+        ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), ModColor(color));
+    }
+
+    void ApiDrawLine(float x0, float y0, float x1, float y1, uint32_t color, float thickness)
+    {
+        ImGui::GetBackgroundDrawList()->AddLine(ImVec2(x0, y0), ImVec2(x1, y1), ModColor(color), std::max(thickness, 0.5f));
+    }
+
+    void ApiDrawCircle(float x, float y, float radius, uint32_t color, float thickness)
+    {
+        ImDrawList* list = ImGui::GetBackgroundDrawList();
+        if (thickness <= 0.f)
+            list->AddCircleFilled(ImVec2(x, y), radius, ModColor(color));
+        else
+            list->AddCircle(ImVec2(x, y), radius, ModColor(color), 0, thickness);
+    }
+
+    void ApiMenuSection(const char* title)
+    {
+        SectionTitle(title ? title : "");
+    }
+
+    void ApiMenuNote(const char* text)
+    {
+        Note(text ? text : "");
+    }
+
+    void ApiMenuText(const char* text, uint32_t color, int bold)
+    {
+        if (bold)
+            ImGui::PushFont(g_fontBold);
+        ImGui::AlignTextToFramePadding();
+        if (color)
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(ModColor(color)), "%s", text ? text : "");
+        else
+            ImGui::TextUnformatted(text ? text : "");
+        if (bold)
+            ImGui::PopFont();
+    }
+
+    void ApiMenuRow(const char* label, const char* value)
+    {
+        RowLabel(label ? label : "");
+        ImGui::TextUnformatted(value ? value : "");
+    }
+
+    void ApiMenuPill(const char* text, uint32_t color)
+    {
+        Pill(text ? text : "", ImGui::ColorConvertU32ToFloat4(ModColor(color)));
+    }
+
+    void ApiMenuSameLine()
+    {
+        ImGui::SameLine();
+    }
+
+    void ApiMenuSpace()
+    {
+        ImGui::Dummy(ImVec2(0.f, Em() * 0.4f));
+    }
+
+    int ApiMenuButton(const char* label, int primary)
+    {
+        const std::string text = std::string("  ") + (label ? label : "") + "  ";
+        return (primary ? PrimaryButton(text.c_str()) : SecondaryButton(text.c_str())) ? 1 : 0;
+    }
+
+    int ApiMenuCheckbox(const char* label, int* value)
+    {
+        if (!value)
+            return 0;
+        bool checked = *value != 0;
+        const bool changed = ImGui::Checkbox(label ? label : "", &checked);
+        *value = checked ? 1 : 0;
+        return changed ? 1 : 0;
+    }
+
+    int ApiMenuSlider(const char* label, int* value, int min, int max)
+    {
+        if (!value)
+            return 0;
+        RowLabel(label ? label : "");
+        ImGui::SetNextItemWidth(Em() * 12.f);
+        return ImGui::SliderInt((std::string("##") + (label ? label : "")).c_str(), value, min, max) ? 1 : 0;
+    }
+
+    int ApiMenuCombo(const char* label, int* index, const char* const* items, int count)
+    {
+        if (!index || !items || count <= 0)
+            return 0;
+        RowLabel(label ? label : "");
+        ImGui::SetNextItemWidth(Em() * 16.f);
+        *index = std::clamp(*index, 0, count - 1);
+        bool changed = false;
+        if (ImGui::BeginCombo((std::string("##") + (label ? label : "")).c_str(), items[*index] ? items[*index] : ""))
+        {
+            for (int i = 0; i < count; ++i)
+            {
+                ImGui::PushID(i);
+                if (ImGui::Selectable(items[i] ? items[i] : "", i == *index) && i != *index)
+                {
+                    *index = i;
+                    changed = true;
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+        return changed ? 1 : 0;
+    }
+}
+
+const char* Overlay::Language()
+{
+    return ::Language();
+}
+
+void Overlay::ModApi(RequiemApi& api)
+{
+    api.SceneName = &ApiSceneName;
+    api.Language = &ApiLanguage;
+    api.ScreenSize = &ApiScreenSize;
+    api.UiScale = &ApiUiScale;
+    api.HudShown = &ApiHudShown;
+    api.TextWidth = &ApiTextWidth;
+    api.DrawString = &ApiDrawString;
+    api.DrawRect = &ApiDrawRect;
+    api.DrawLine = &ApiDrawLine;
+    api.DrawCircle = &ApiDrawCircle;
+    api.MenuSection = &ApiMenuSection;
+    api.MenuNote = &ApiMenuNote;
+    api.MenuText = &ApiMenuText;
+    api.MenuRow = &ApiMenuRow;
+    api.MenuPill = &ApiMenuPill;
+    api.MenuSameLine = &ApiMenuSameLine;
+    api.MenuSpace = &ApiMenuSpace;
+    api.MenuButton = &ApiMenuButton;
+    api.MenuCheckbox = &ApiMenuCheckbox;
+    api.MenuSlider = &ApiMenuSlider;
+    api.MenuCombo = &ApiMenuCombo;
 }

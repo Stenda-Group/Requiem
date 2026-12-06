@@ -14,6 +14,7 @@
 //    sees 47 now, and how many witnesses the level counts.
 #pragma once
 
+#include <cstdint>
 #include <vector>
 
 namespace Awareness
@@ -37,6 +38,7 @@ namespace Awareness
         Zone trespass = Zone::None;
         bool disguised = false;
         int suitGroup = -1;    // disguise group of what he wears (-1 for his own suit)
+        void* suit = nullptr;  // the suit he wears (ZHM3HmAs), his own one when not disguised
         float suspicion = 0.f; // the HUD's meter, 0..1: where it is heading (ZOSD::m_fTargetTension)
         float shown = 0.f;     // what it shows now, 0..1, which follows the first
         // As the meter's colours say it (ZOSD::SetTension: 30 when someone takes an interest,
@@ -64,4 +66,7 @@ namespace Awareness
 
     // One actor of the list of this frame; false if he is not in it.
     bool Find(void* actor, Watcher& watcher);
+
+    // The object a ZREF names (ZGeomBuffer::GeomRefToPtr), or nullptr.
+    void* Object(uint32_t ref);
 }

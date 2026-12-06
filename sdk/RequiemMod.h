@@ -25,7 +25,13 @@
  * included) is caught by Requiem, written to requiem.log, and the mod's events are switched
  * off; the game goes on.
  *
- * Coordinates are the engine's: centimetres, Y up.
+ * Coordinates are the engine's: centimetres, Y up. Text is UTF-8.
+ *
+ * Version 3 adds drawing on the screen (OnHud) and a tab of the mod's own in the F9 menu
+ * (OnMenu). Those two events are called while Requiem draws: from them, call only the
+ * functions of the "Drawing" and "Menu" parts of RequiemApi (and Log). A mod built against
+ * version 3 that sets them must check api->version >= 3 first: an older Requiem has no room
+ * for them in its RequiemEvents.
  */
 #ifndef REQUIEM_MOD_H
 #define REQUIEM_MOD_H
@@ -39,7 +45,7 @@
 #endif
 
 /* Raised when RequiemApi gains functions (added at the end: older mods keep working). */
-#define REQUIEM_API_VERSION 2
+#define REQUIEM_API_VERSION 3
 
 /* RequiemActor.kind */
 enum RequiemActorKind
@@ -80,6 +86,43 @@ enum RequiemActorAction
     REQUIEM_HEAL = 4
 };
 
+/* RequiemDeath.weapon (version 3): the kind of weapon, from the game's own item type. */
+enum RequiemWeapon
+{
+    REQUIEM_WEAPON_UNKNOWN = 0,
+    REQUIEM_WEAPON_FIBER_WIRE = 1,
+    REQUIEM_WEAPON_SILVERBALLER = 2,  /* 47's own pistols */
+    REQUIEM_WEAPON_PISTOL = 3,        /* any other pistol or revolver */
+    REQUIEM_WEAPON_SMG = 4,
+    REQUIEM_WEAPON_SHOTGUN = 5,
+    REQUIEM_WEAPON_ASSAULT_RIFLE = 6,
+    REQUIEM_WEAPON_SNIPER = 7,
+    REQUIEM_WEAPON_MELEE = 8,         /* knives, bats, hammers and other blunt or sharp things */
+    REQUIEM_WEAPON_POISON = 9,        /* poison and sedative syringes, poison vial */
+    REQUIEM_WEAPON_EXPLOSIVE = 10     /* remote bomb */
+};
+
+/* RequiemRating.counts (version 3): what costs Silent Assassin, as the end of the mission counts it. */
+enum RequiemRatingCount
+{
+    REQUIEM_INNOCENTS_KILLED = 0,
+    REQUIEM_POLICE_KILLED = 1,
+    REQUIEM_GUARDS_KILLED = 2,
+    REQUIEM_INNOCENTS_HARMED = 3,
+    REQUIEM_POLICE_HARMED = 4,
+    REQUIEM_GUARDS_HARMED = 5,
+    REQUIEM_WITNESSES = 6,
+    REQUIEM_BODIES_FOUND = 7,
+    REQUIEM_CAMERA = 8,          /* caught on a security camera (until the tape is taken) */
+    REQUIEM_COVER_BLOWN = 9,
+    REQUIEM_BLOOD_TRAILS = 10,
+    REQUIEM_SPOTTED = 11,
+    REQUIEM_RATING_COUNTS = 12
+};
+
+/* A colour for the drawing and menu functions: REQUIEM_RGBA(255, 255, 255, 255) is opaque white. */
+#define REQUIEM_RGBA(r, g, b, a) ((uint32_t)(r) | ((uint32_t)(g) << 8) | ((uint32_t)(b) << 16) | ((uint32_t)(a) << 24))
+
 typedef struct RequiemActor
 {
     void* handle;      /* the game's ZHM3Actor: valid while the actor lives, pass it back to ActorAction */
@@ -92,6 +135,30 @@ typedef struct RequiemActor
     float pos[3];      /* the actor's position */
     float distance;    /* from 47, in metres */
 } RequiemActor;
+
+/* Clothes (version 3). */
+typedef struct RequiemSuit
+{
+    char key[64];      /* "ChileanGuard": the suit's name without "HMAS_" nor its number, every variant of a uniform alike */
+    char label[96];    /* readable: "Chilean guard" */
+    char name[128];    /* the level's own: "Clothbundles!HMAS_ChileanGuard_03" */
+} RequiemSuit;
+
+/* How an actor died (version 3), as far as the game says it. */
+typedef struct RequiemDeath
+{
+    int accident;      /* 1: the game counts it as an accident (fall, drowning, electrocution, falling object...) */
+    int byHitman;      /* 1: the last harm came from 47; 0: from someone else; -1: not known */
+    int weapon;        /* RequiemWeapon of the last weapon that harmed him (the level's own record for a target) */
+    int weaponType;    /* the game's EHM3ItemType of that weapon, -1 if none */
+} RequiemDeath;
+
+/* The mission's counts (version 3). */
+typedef struct RequiemRating
+{
+    int silentAssassin; /* 1 if the mission ended now with Silent Assassin */
+    int counts[REQUIEM_RATING_COUNTS]; /* RequiemRatingCount */
+} RequiemRating;
 
 typedef struct RequiemApi
 {
@@ -136,6 +203,65 @@ typedef struct RequiemApi
     int (*ActorSeesHitman)(void* handle);
     /* 1 if the actor is awake and dressed like 47's disguise: he can see through it. */
     int (*ActorCanUnmask)(void* handle);
+
+    /* --- Version 3: the mission, its targets, clothes and deaths (check api->version >= 3) --- */
+
+    /* The scene loaded, "M01\M01_main.gms" ("" outside a mission); returns its length. */
+    int (*SceneName)(char* out, int size);
+    /* The language Requiem shows its texts in: "en", "fr", "es", "it" or "ru". */
+    const char* (*Language)(void);
+    /* A folder of the mod's own for its files, "<game>\Requiem\mods\<the DLL's name>", created on
+       demand (UTF-8, no backslash at the end). */
+    const char* (*ModFolder)(void);
+    /* The level's own list of targets: their handles, up to "max"; returns how many there are
+       (0 for a few seconds after the start of a mission, until the level fills it). */
+    int (*LevelTargets)(void** out, int max);
+    /* What 47 wears: 1 and the suit when disguised, 0 in his own suit. */
+    int (*HitmanSuit)(RequiemSuit* out);
+    /* The clothes 47 would take from that actor; 0 if none. */
+    int (*ActorSuit)(void* handle, RequiemSuit* out);
+    /* How the actor died (call it from OnActorDied, or later); 0 if the handle is not an actor of the mission. */
+    int (*ActorDeath)(void* handle, RequiemDeath* out);
+    /* The mission's counts; 0 outside a mission. */
+    int (*Rating)(RequiemRating* out);
+
+    /* --- Version 3, Drawing: only from OnHud. Pixels of the game's window, from its top left. --- */
+
+    void (*ScreenSize)(float size[2]);
+    /* Requiem's interface scale (1 at 1080p, the player's own setting included): multiply sizes by it. */
+    float (*UiScale)(void);
+    /* 0 while the HUD should not be drawn (the game's HUD hidden, a cut-scene, the photo mode). */
+    int (*HudShown)(void);
+    /* Width of a text at that size (pixels). bold 0: the HUD's font (Bahnschrift, as the game's own HUD), 1: Requiem's bold font. */
+    float (*TextWidth)(const char* text, float size, int bold);
+    void (*DrawString)(float x, float y, const char* text, float size, uint32_t color, int bold);
+    void (*DrawRect)(float x0, float y0, float x1, float y1, uint32_t color);
+    void (*DrawLine)(float x0, float y0, float x1, float y1, uint32_t color, float thickness);
+    /* thickness 0: a filled disc. */
+    void (*DrawCircle)(float x, float y, float radius, uint32_t color, float thickness);
+
+    /* --- Version 3, Menu: only from OnMenu, in Requiem's own style. Labels are ids too: keep
+       them unique within the tab. --- */
+
+    void (*MenuSection)(const char* title);
+    /* Small grey text, wrapped. */
+    void (*MenuNote)(const char* text);
+    /* color 0: the menu's own. */
+    void (*MenuText)(const char* text, uint32_t color, int bold);
+    /* A grey label on the left, the value on its right. */
+    void (*MenuRow)(const char* label, const char* value);
+    /* A small rounded badge after what is on the line. */
+    void (*MenuPill)(const char* text, uint32_t color);
+    /* The next item on the same line. */
+    void (*MenuSameLine)(void);
+    void (*MenuSpace)(void);
+    /* 1 when clicked. primary: Requiem's red button. */
+    int (*MenuButton)(const char* label, int primary);
+    /* 1 when changed. The checkbox has its label on its right. */
+    int (*MenuCheckbox)(const char* label, int* value);
+    /* 1 when changed. Slider and list have their label on the left, as a row. */
+    int (*MenuSlider)(const char* label, int* value, int min, int max);
+    int (*MenuCombo)(const char* label, int* index, const char* const* items, int count);
 } RequiemApi;
 
 typedef struct RequiemModInfo
@@ -169,6 +295,12 @@ typedef struct RequiemEvents
     void (*OnTrespassing)(int zone);
     /* 47 put on a disguise (1) or his own suit again (0). */
     void (*OnDisguise)(int disguised);
+
+    /* --- Version 3 (set them only if api->version >= 3) --- */
+    /* Every frame while Requiem draws its HUD, in a mission or not: Drawing functions only. */
+    void (*OnHud)(float seconds);
+    /* The mod's tab of the F9 menu (named after the mod) is shown: Menu functions only. */
+    void (*OnMenu)(void);
 } RequiemEvents;
 
 /* Exported by every mod. Returns 1 to be loaded, 0 to be left out. */

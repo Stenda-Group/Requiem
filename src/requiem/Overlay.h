@@ -11,6 +11,8 @@
 #pragma once
 #include <d3d9.h>
 
+struct RequiemApi; // sdk/RequiemMod.h
+
 namespace Overlay
 {
     void Draw(IDirect3DDevice9* device);
@@ -23,4 +25,10 @@ namespace Overlay
 
     // A key binding of the Settings tab is waiting for its key.
     bool CapturingKey();
+
+    // The language Requiem shows its texts in: "en", "fr", "es", "it" or "ru".
+    const char* Language();
+
+    // Fills in the parts of a mod's interface that draw: the HUD (OnHud) and its menu tab (OnMenu).
+    void ModApi(RequiemApi& api);
 }

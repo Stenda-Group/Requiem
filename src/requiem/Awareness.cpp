@@ -254,6 +254,7 @@ void Awareness::Frame()
                 state.trespass = state.zone >= 128 ? Zone::Hostile : Zone::Trespassing;
             state.disguised = suit && own && suit != own;
             state.suitGroup = state.disguised ? GroupOfSuit(reinterpret_cast<void*>(uintptr_t(suit))) : -1;
+            state.suit = reinterpret_cast<void*>(uintptr_t(suit));
         }
     }
     if (const uint8_t* game = Player::GameData())
@@ -352,4 +353,9 @@ bool Awareness::Find(void* actor, Watcher& watcher)
             return true;
         }
     return false;
+}
+
+void* Awareness::Object(uint32_t ref)
+{
+    return RefToPtr(ref);
 }

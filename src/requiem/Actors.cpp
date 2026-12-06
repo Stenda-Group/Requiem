@@ -528,3 +528,8 @@ bool Actors::GroupOf(void* actor, Group& group)
 {
     return actor && ReadGroup(actor, group);
 }
+
+void Actors::Readable(const char* name, size_t length, char* out, size_t size)
+{
+    Humanise(name, length, out, size);
+}

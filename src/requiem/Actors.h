@@ -86,6 +86,10 @@ namespace Actors
     // The same for one object built like them but not counted among them: 47.
     bool GroupOf(void* actor, Group& group);
 
+    // A name of the level made readable, as the menu shows the actors: "MovieStarAgent" gives
+    // "Movie star agent", "Guard_Guardhouse_04" gives "Guard guardhouse (4)".
+    void Readable(const char* name, size_t length, char* out, size_t size);
+
     const char* KindName(int kind);
     const char* StateName(int state);
 

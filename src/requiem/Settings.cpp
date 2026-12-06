@@ -137,6 +137,7 @@ void Config::Load(const std::wstring& folder)
     s.displayTestSwitch = ReadText(L"Display", L"test_switch", s.displayTestSwitch);
     s.playerTestNoclip = ReadText(L"Player", L"test_noclip", s.playerTestNoclip);
     s.ratingTest = ReadText(L"Game", L"test_rating", s.ratingTest);
+    s.overlayTestTab = ReadText(L"Overlay", L"test_tab", s.overlayTestTab);
     s.photoDof = ReadInt(L"Photo", L"depth_of_field", s.photoDof) != 0;
     s.photoAutoFocus = ReadInt(L"Photo", L"auto_focus", s.photoAutoFocus) != 0;
     s.photoFocus = std::clamp(ReadFloat(L"Photo", L"focus", s.photoFocus), 0.3f, 200.f);

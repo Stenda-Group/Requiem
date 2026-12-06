@@ -5,6 +5,7 @@
 #include "Log.h"
 #include "Overlay.h"
 #include "Player.h"
+#include "Rating.h"
 #include "Settings.h"
 
 #include "../../sdk/RequiemMod.h"
@@ -13,9 +14,12 @@
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
+#include <cctype>
+#include <cstdint>
 #include <cstring>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace
 {
@@ -24,6 +28,8 @@ namespace
         Mods::Entry entry;
         HMODULE module = nullptr;
         RequiemEvents events{};
+        std::wstring folder;  // Requiem\mods\<the DLL's name>
+        std::string folderUtf8;
     };
 
     std::mutex g_lock;          // the list, read by the menu
@@ -143,6 +149,276 @@ namespace
         return handle && Awareness::Find(handle, w) && w.canUnmask ? 1 : 0;
     }
 
+    // --- Version 3: the mission, its targets, clothes and deaths ----------------------
+
+    // ZHM3GameData and ZHM3LevelControl (ReHitman's names, checked in this build).
+    constexpr uint32_t LEVEL_CONTROL = 0xA48;     // ZHM3GameData::m_pLevelControl
+    constexpr uint32_t LEVEL_TARGETS = 0x1BC;     // ZREF m_arTargets[6]
+    constexpr uint32_t LEVEL_KILLED_WITH = 0x1D4; // ZREF m_arTargetsKilledWith[6]: the weapon template used on each
+    // ZHM3Actor.
+    constexpr uint32_t ACTOR_SUIT = 0x904;        // ZREF m_rHitmanAs: the suit 47 would take from him
+    constexpr uint32_t ACTOR_LAST_WEAPON = 0x914; // ZHM3ItemWeapon* m_pLastDamageFromWeapon
+    constexpr uint32_t ACTOR_FLAGS = 0xA3C;       // m_Flags
+    constexpr uint32_t FLAG_ACCIDENT = 1u << 27;  // m_bAccidentKilled
+    constexpr uint32_t FLAG_BY_HITMAN = 1u << 31; // the last damage came from 47
+    // Items. The type is the template's: ZHM3ItemTemplateWeapon::m_eHM3ItemType is at +0x160 in
+    // this build (its getter, vtable slot 192, reads it there; ReHitman has +0x164).
+    constexpr uint32_t ITEM_TEMPLATE = 0x50;      // ZItem::m_rItemTemplate
+    constexpr uint32_t ITEM_OWNER = 0x58;         // ZItem::m_rItemOwner
+    constexpr int SLOT_ITEM_TYPE = 192;           // ZHM3ItemTemplateWeapon::GetHM3ItemType
+    // An object's own geometry (+4) carries its name ("Clothbundles!HMAS_ChileanGuard_03").
+    constexpr uint32_t BASE_GEOM = 0x4;
+    constexpr uint32_t GEOM_NAME = 0x6C;
+
+    template <typename T>
+    bool Read(const void* address, T& out)
+    {
+        __try
+        {
+            out = *static_cast<const T*>(address);
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return false;
+        }
+    }
+
+    bool CopyName(const void* geom, char* out, size_t size)
+    {
+        out[0] = 0;
+        const char* name = nullptr;
+        if (!geom || !Read(static_cast<const uint8_t*>(geom) + GEOM_NAME, name) || !name)
+            return false;
+        __try
+        {
+            size_t i = 0;
+            for (; i + 1 < size && name[i]; ++i)
+                out[i] = name[i];
+            out[i] = 0;
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            out[0] = 0;
+            return false;
+        }
+    }
+
+    // A mod's handle is only read if it is one of the mission's actors (the list of this frame).
+    bool KnownActor(void* handle)
+    {
+        static std::unordered_set<void*> known;
+        static LARGE_INTEGER at{};
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        if (now.QuadPart - at.QuadPart > 100000) // about 10 ms: once a frame
+        {
+            at = now;
+            known.clear();
+            for (const Actors::Info& info : Actors::Snapshot())
+                known.insert(info.actor);
+        }
+        return handle && known.count(handle);
+    }
+
+    uint8_t* LevelControl()
+    {
+        const uint8_t* game = Player::GameData();
+        uint8_t* level = nullptr;
+        return game && Read(game + LEVEL_CONTROL, level) ? level : nullptr;
+    }
+
+    // The game's EHM3ItemType values (ReHitman's list) behind each RequiemWeapon.
+    int WeaponOfType(int type)
+    {
+        switch (type)
+        {
+        case 38: return REQUIEM_WEAPON_FIBER_WIRE;
+        case 2: case 3: return REQUIEM_WEAPON_SILVERBALLER; // the custom Hardballer
+        case 10: case 11: case 12: case 13: case 14: case 15: case 16: case 17: case 18: case 19: case 20:
+            return REQUIEM_WEAPON_PISTOL;
+        case 5: case 32: case 33: case 34: case 35: case 36: return REQUIEM_WEAPON_SMG;
+        case 7: case 26: return REQUIEM_WEAPON_SHOTGUN;
+        case 6: case 23: case 24: case 25: case 27: return REQUIEM_WEAPON_ASSAULT_RIFLE;
+        case 4: case 28: case 29: case 30: case 31: return REQUIEM_WEAPON_SNIPER;
+        case 37: case 39: case 40: case 41: case 42: case 43: case 44: case 45: case 46: case 48: case 49: case 50:
+        case 55: case 56: case 57: case 59: case 60:
+            return REQUIEM_WEAPON_MELEE;
+        case 52: case 54: case 85: return REQUIEM_WEAPON_POISON; // heart attack and poison syringes, poison vial
+        case 8: case 9: return REQUIEM_WEAPON_EXPLOSIVE;         // remote bomb, its detonator
+        default: return REQUIEM_WEAPON_UNKNOWN;
+        }
+    }
+
+    // The item type of a weapon template, through its own getter: slot 192 must be a plain
+    // "mov eax, [ecx + offset]; ret" (it is for weapons; other items answer -1).
+    int TemplateType(const void* tpl)
+    {
+        const uint8_t* const* vt = nullptr;
+        const uint8_t* code = nullptr;
+        uint64_t raw = 0;
+        if (!tpl || !Read(tpl, vt) || !vt || !Read(vt + SLOT_ITEM_TYPE, code) || !code || !Read(code, raw))
+            return -1;
+        uint8_t b[8];
+        std::memcpy(b, &raw, 8);
+        uint32_t offset = 0;
+        if (b[0] == 0x8B && b[1] == 0x41 && b[3] == 0xC3)
+            offset = b[2];
+        else if (b[0] == 0x8B && b[1] == 0x81 && b[6] == 0xC3)
+            std::memcpy(&offset, b + 2, 4);
+        else
+            return -1;
+        int type = -1;
+        if (offset > 0x400 || !Read(static_cast<const uint8_t*>(tpl) + offset, type) || type <= 0 || type > 400)
+            return -1;
+        return type;
+    }
+
+    // "Clothbundles!HMAS_ChileanGuard_03" gives "ChileanGuard": every variant of a uniform is one disguise.
+    bool Suit(const void* suit, RequiemSuit* out)
+    {
+        std::memset(out, 0, sizeof(*out));
+        const uint8_t* base = nullptr;
+        char name[128];
+        if (!suit || !Read(static_cast<const uint8_t*>(suit) + BASE_GEOM, base) || !CopyName(base, name, sizeof(name)) || !name[0])
+            return false;
+        if (std::strpbrk(name, "/\\.")) // a file of the level ("M10/M10_CHARACTERS.zip"), not clothes
+            return false;
+        strncpy_s(out->name, name, _TRUNCATE);
+        std::string full = name;
+        if (const size_t bang = full.rfind('!'); bang != std::string::npos)
+            full.erase(0, bang + 1);
+        // The prefix of a suit ("HMAS_", "HM3AS_", or glued on: "HMASTherapist").
+        for (const char* prefix : {"HM3AS_", "HMAS_", "HM3AS", "HMAS"})
+            if (full.rfind(prefix, 0) == 0 && full.size() > std::strlen(prefix))
+            {
+                full.erase(0, std::strlen(prefix));
+                break;
+            }
+        // Its variants: the numbered parts go, with what a number drags after it
+        // ("OperaActor_02-Mauser", "OperaActor_01#"); "GuestMale_04_VIP" stays a VIP guest.
+        std::string key;
+        size_t start = 0;
+        while (start <= full.size())
+        {
+            const size_t end = std::min(full.find('_', start), full.size());
+            std::string part = full.substr(start, end - start);
+            if (const size_t cut = part.find_first_of("-#"); cut != std::string::npos)
+                part.erase(cut);
+            const bool number = !part.empty() &&
+                                std::all_of(part.begin(), part.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)); });
+            if (!part.empty() && !number)
+                key += (key.empty() ? "" : "_") + part;
+            start = end + 1;
+        }
+        while (!key.empty() && std::isdigit(static_cast<unsigned char>(key.back())))
+            key.pop_back();
+        if (key.empty())
+            return false;
+        strncpy_s(out->key, key.c_str(), _TRUNCATE);
+        Actors::Readable(key.c_str(), key.size(), out->label, sizeof(out->label));
+        if (!out->label[0])
+            strncpy_s(out->label, key.c_str(), _TRUNCATE);
+        return true;
+    }
+
+    int ApiLevelTargets(void** out, int max)
+    {
+        const uint8_t* level = Player::InMission() ? LevelControl() : nullptr;
+        int count = 0;
+        for (int i = 0; level && i < 6; ++i)
+        {
+            uint32_t ref = 0;
+            void* target = Read(level + LEVEL_TARGETS + i * 4, ref) && ref ? Awareness::Object(ref) : nullptr;
+            if (!target)
+                continue;
+            if (out && count < max)
+                out[count] = target;
+            ++count;
+        }
+        return count;
+    }
+
+    int ApiHitmanSuit(RequiemSuit* out)
+    {
+        if (!out)
+            return 0;
+        std::memset(out, 0, sizeof(*out));
+        const Awareness::Hitman h = Awareness::State();
+        return h.known && h.disguised && Suit(h.suit, out) ? 1 : 0;
+    }
+
+    int ApiActorSuit(void* handle, RequiemSuit* out)
+    {
+        if (!out)
+            return 0;
+        std::memset(out, 0, sizeof(*out));
+        uint32_t ref = 0;
+        if (!KnownActor(handle) || !Read(static_cast<const uint8_t*>(handle) + ACTOR_SUIT, ref) || !ref)
+            return 0;
+        return Suit(Awareness::Object(ref), out) ? 1 : 0;
+    }
+
+    int ApiActorDeath(void* handle, RequiemDeath* out)
+    {
+        if (!out)
+            return 0;
+        *out = RequiemDeath{0, -1, REQUIEM_WEAPON_UNKNOWN, -1};
+        if (!KnownActor(handle))
+            return 0;
+        const uint8_t* actor = static_cast<const uint8_t*>(handle);
+        uint32_t flags = 0;
+        Read(actor + ACTOR_FLAGS, flags);
+        out->accident = flags & FLAG_ACCIDENT ? 1 : 0;
+        // A target's weapon as the level recorded it, else the last that harmed him.
+        int type = -1;
+        if (const uint8_t* level = LevelControl())
+            for (int i = 0; i < 6 && type <= 0; ++i)
+            {
+                uint32_t ref = 0, with = 0;
+                if (Read(level + LEVEL_TARGETS + i * 4, ref) && ref && Awareness::Object(ref) == handle &&
+                    Read(level + LEVEL_KILLED_WITH + i * 4, with) && with)
+                    type = TemplateType(Awareness::Object(with));
+            }
+        const uint8_t* weapon = nullptr;
+        Read(actor + ACTOR_LAST_WEAPON, weapon);
+        if (type <= 0 && weapon)
+        {
+            uint32_t tpl = 0;
+            type = Read(weapon + ITEM_TEMPLATE, tpl) ? TemplateType(Awareness::Object(tpl)) : -1;
+        }
+        out->weaponType = type;
+        out->weapon = WeaponOfType(type);
+        if (flags & FLAG_BY_HITMAN)
+            out->byHitman = 1;
+        else if (uint32_t owner = 0; weapon && Read(weapon + ITEM_OWNER, owner) && owner)
+            out->byHitman = Awareness::Object(owner) == Player::HitmanObject() ? 1 : 0;
+        return 1;
+    }
+
+    int ApiRating(RequiemRating* out)
+    {
+        if (!out)
+            return 0;
+        std::memset(out, 0, sizeof(*out));
+        const Rating::State r = Rating::Get();
+        if (!Player::InMission() || !r.known)
+            return 0;
+        out->silentAssassin = r.silent ? 1 : 0;
+        for (int i = 0; i < REQUIEM_RATING_COUNTS && i < int(Rating::Reason::Count); ++i)
+            out->counts[i] = r.counts[i];
+        return 1;
+    }
+
+    const char* ApiModFolder()
+    {
+        if (!g_calling)
+            return "";
+        CreateDirectoryW(g_calling->folder.c_str(), nullptr);
+        return g_calling->folderUtf8.c_str();
+    }
+
     // --- Calls into a mod, guarded ----------------------------------------------------
 
     // The SEH frame cannot share a function with C++ objects: one small function per call shape.
@@ -198,6 +474,8 @@ namespace
         }
     }
 
+    // OnHud, OnMenu: inside ImGui's frame; a fault leaves its stack as it was, which ImGui
+    // tolerates at the end of the frame (the mod is switched off at once).
     int GuardedLoad(RequiemModLoadFn load, RequiemModInfo* info, RequiemEvents* events, bool* faulted)
     {
         __try
@@ -293,6 +571,13 @@ void Mods::Load()
     g_api.ActorTension = &ApiActorTension;
     g_api.ActorSeesHitman = &ApiActorSeesHitman;
     g_api.ActorCanUnmask = &ApiActorCanUnmask;
+    g_api.ModFolder = &ApiModFolder;
+    g_api.LevelTargets = &ApiLevelTargets;
+    g_api.HitmanSuit = &ApiHitmanSuit;
+    g_api.ActorSuit = &ApiActorSuit;
+    g_api.ActorDeath = &ApiActorDeath;
+    g_api.Rating = &ApiRating;
+    Overlay::ModApi(g_api); // scene, language, drawing and menu
 
     const std::wstring folder = Game::RequiemFolder() + L"\\mods";
     CreateDirectoryW(folder.c_str(), nullptr);
@@ -309,6 +594,10 @@ void Mods::Load()
         Mod mod;
         mod.entry.file = Narrow(found.cFileName);
         mod.entry.name = mod.entry.file;
+        std::wstring stem = found.cFileName;
+        stem = stem.substr(0, stem.size() - 4); // ".dll"
+        mod.folder = folder + L"\\" + stem;
+        mod.folderUtf8 = Narrow(mod.folder);
         mod.module = LoadLibraryW((folder + L"\\" + found.cFileName).c_str());
         if (!mod.module)
         {
@@ -322,7 +611,9 @@ void Mods::Load()
         {
             RequiemModInfo info{};
             bool faulted = false;
+            g_calling = &mod;
             const int accepted = GuardedLoad(load, &info, &mod.events, &faulted);
+            g_calling = nullptr;
             info.name[sizeof(info.name) - 1] = info.author[sizeof(info.author) - 1] = info.version[sizeof(info.version) - 1] = 0;
             if (info.name[0])
                 mod.entry.name = info.name;
@@ -493,4 +784,65 @@ std::vector<Mods::Entry> Mods::List()
     for (const Mod& mod : g_mods)
         list.push_back(mod.entry);
     return list;
+}
+
+int Mods::MenuCount()
+{
+    int count = 0;
+    for (const Mod& mod : g_mods)
+        if (mod.entry.active && mod.events.OnMenu)
+            ++count;
+    return count;
+}
+
+namespace
+{
+    Mod* MenuMod(int index)
+    {
+        for (Mod& mod : g_mods)
+            if (mod.entry.active && mod.events.OnMenu && index-- == 0)
+                return &mod;
+        return nullptr;
+    }
+}
+
+std::string Mods::MenuName(int index)
+{
+    const Mod* mod = MenuMod(index);
+    return mod ? mod->entry.name : std::string("Mod");
+}
+
+std::string Mods::MenuAbout(int index)
+{
+    const Mod* mod = MenuMod(index);
+    if (!mod)
+        return {};
+    std::string about = "A mod";
+    if (!mod->entry.version.empty())
+        about += ", version " + mod->entry.version;
+    if (!mod->entry.author.empty())
+        about += ", by " + mod->entry.author;
+    return about + " (" + mod->entry.file + ").";
+}
+
+void Mods::Menu(int index)
+{
+    Mod* mod = MenuMod(index);
+    if (!mod)
+        return;
+    g_calling = mod;
+    const bool ok = Guarded0(mod->events.OnMenu);
+    g_calling = nullptr;
+    if (!ok)
+        SwitchOff(*mod, "OnMenu");
+}
+
+bool Mods::WantsHud()
+{
+    return Wants(&RequiemEvents::OnHud);
+}
+
+void Mods::Hud(float seconds)
+{
+    Each(&RequiemEvents::OnHud, "OnHud", [seconds](auto fn) { return GuardedFloat(fn, seconds); });
 }
