@@ -57,7 +57,7 @@ struct Settings
     float slowMotion = 0.3f;       // speed of the slow-motion key
     bool noclip = false;           // fly through walls (never saved: off at every start)
     bool hideHud = false;          // the game's HUD hidden, for screenshots (never saved)
-    float noclipSpeed = 400.f;     // units per second (Shift: three times faster)
+    float noclipSpeed = 5.f;       // metres per second, as the WOA SDK's no clip (Shift: four times faster)
     bool freeCam = false;          // the free camera flies (never saved: off at every start)
     float freeCamSpeed = 500.f;    // centimetres per second (Shift: x 4, Alt: / 4, wheel: changes it)
     float freeCamSensitivity = 0.1f; // degrees per mouse count

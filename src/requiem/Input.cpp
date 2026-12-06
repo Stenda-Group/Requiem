@@ -37,6 +37,21 @@ namespace
     Input::Mouse g_mouse;
     bool g_mouseSeen = false;
     volatile bool g_look = false;
+    volatile bool g_muteMovement = false;
+
+    // The keys that move 47, by scan code (where the key is: W is Z on an AZERTY keyboard).
+    bool MovementKey(DWORD key)
+    {
+        switch (key)
+        {
+        case DIK_W: case DIK_A: case DIK_S: case DIK_D: case DIK_Z: case DIK_Q:
+        case DIK_UP: case DIK_DOWN: case DIK_LEFT: case DIK_RIGHT:
+        case DIK_LSHIFT: case DIK_RSHIFT: case DIK_SPACE: case DIK_LCONTROL: case DIK_RCONTROL:
+            return true;
+        default:
+            return false;
+        }
+    }
     volatile bool g_photoCursor = false; // photo mode: the mouse moves the cursor over its panel
     float g_lookX = 0.f, g_lookY = 0.f, g_lookWheel = 0.f;
 
@@ -156,6 +171,10 @@ namespace
                 for (int key = 0; key < 256; ++key)
                     if (held[key])
                         static_cast<uint8_t*>(data)[key] = 0x80;
+            if (g_muteMovement)
+                for (DWORD key = 0; key < 256; ++key)
+                    if (MovementKey(key))
+                        static_cast<uint8_t*>(data)[key] = 0;
         }
         return result;
     }
@@ -206,6 +225,14 @@ namespace
         if (kind == Kind::Keyboard && !Taken() && items && !(flags & DIGDD_PEEK) &&
             objectSize >= sizeof(DIDEVICEOBJECTDATA_DX3))
             AddPadKeys(objectSize, items, capacity, count);
+        // No clip: a movement key's press reaches the game as a release (its release stays one).
+        if (kind == Kind::Keyboard && g_muteMovement && items)
+            for (DWORD i = 0; i < *count; ++i)
+            {
+                auto& item = *reinterpret_cast<DIDEVICEOBJECTDATA*>(reinterpret_cast<uint8_t*>(items) + i * objectSize);
+                if (MovementKey(item.dwOfs))
+                    item.dwData = 0;
+            }
         if ((kind != Kind::Mouse && kind != Kind::Keyboard) || !Taken())
             return result;
         const bool menu = Cursor();
@@ -354,6 +381,11 @@ void Input::PlaceMouse(float x, float y)
 void Input::SetPhotoCursor(bool on)
 {
     g_photoCursor = on;
+}
+
+void Input::MuteMovement(bool on)
+{
+    g_muteMovement = on;
 }
 
 void Input::SetLook(bool on)

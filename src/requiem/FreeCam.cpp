@@ -11,6 +11,7 @@
 #include <MinHook.h>
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
@@ -66,6 +67,49 @@ namespace
         float pos[3]{};
         bool held = false;
     } g_inside;
+
+    // The white screen inside a room (BeforeCopy).
+    struct Probe
+    {
+        bool pending = false;      // h_FindRoom placed the camera this frame, while flying
+        void* camera = nullptr;    // where it placed it
+        float pos[3]{};
+        bool goodValid = false;    // the last frame that showed something
+        void* goodCamera = nullptr;
+        float goodPos[3]{};
+        bool pushPending = false;  // the no clip has to move 47 back
+        float push[3]{};
+        IDirect3DSurface9* source = nullptr; // the scene the game copies (compared, not held)
+        D3DCOLOR clear = 0;        // the colour that scene is cleared with
+        bool clearKnown = false;
+        IDirect3DSurface9* sample = nullptr;   // the scene in a few pixels ("small" is a macro of rpcndr.h)
+        IDirect3DSurface9* readback = nullptr; // the same, readable
+        IDirect3DTexture9* goodTexture = nullptr;
+        IDirect3DSurface9* goodFrame = nullptr; // the last good frame, as the game drew it
+        bool goodFrameValid = false;
+        UINT width = 0, height = 0;
+        D3DFORMAT format = D3DFMT_UNKNOWN;
+        unsigned long long frame = ~0ull;
+        DWORD logged = 0;
+    } g_probe;
+    constexpr UINT PROBE_W = 64, PROBE_H = 36;
+    constexpr int PROBE_TOLERANCE = 6;      // per channel, out of 255
+    constexpr unsigned PROBE_PERCENT = 90;  // of the samples at the background colour: white
+
+    template <class T> void Free(T*& p)
+    {
+        if (p)
+            p->Release();
+        p = nullptr;
+    }
+
+    void ProbeForget()
+    {
+        g_probe.pending = false;
+        g_probe.goodValid = false;
+        g_probe.goodFrameValid = false;
+        g_probe.pushPending = false;
+    }
 
     volatile LONG g_bring = 0;
     std::mutex g_lookLock;
@@ -254,13 +298,20 @@ namespace
         const bool flying = g_noclipView || (g_flight.flying && Config::Get().freeCam);
         if (!flying || !g_getRootTM || camera != MainGeom())
         {
-            g_inside.camera = nullptr;
-            g_inside.held = false;
+            if (camera == MainGeom())
+            {
+                g_inside.camera = nullptr;
+                g_inside.held = false;
+                ProbeForget();
+            }
             o_FindRoom(camera, edx, rooms, count);
             return;
         }
         float m[9], p[3];
         g_getRootTM(camera, m, p);
+        g_probe.pending = true;
+        g_probe.camera = camera;
+        std::memcpy(g_probe.pos, p, sizeof(p));
         if (count || g_inside.camera != camera)
         {
             o_FindRoom(camera, edx, rooms, count);
@@ -275,6 +326,7 @@ namespace
         }
         reinterpret_cast<FnSetRootTM>((*reinterpret_cast<void***>(camera))[VT_SET_ROOT_TM / 4])(camera, m,
                                                                                               g_inside.pos);
+        std::memcpy(g_probe.pos, g_inside.pos, sizeof(g_inside.pos));
         if (g_flight.flying)
             std::memcpy(g_flight.pos, g_inside.pos, sizeof(g_inside.pos));
         void* room = g_inside.room;
@@ -350,6 +402,140 @@ void FreeCam::SetNoclipView(bool flying)
 bool FreeCam::ViewHeld()
 {
     return g_inside.held;
+}
+
+void FreeCam::OnClear(IDirect3DDevice9* device, DWORD rects, DWORD flags, D3DCOLOR colour)
+{
+    if (rects || !(flags & D3DCLEAR_TARGET) || !g_probe.source)
+        return;
+    IDirect3DSurface9* target = nullptr;
+    if (FAILED(device->GetRenderTarget(0, &target)) || !target)
+        return;
+    const bool scene = target == g_probe.source;
+    target->Release();
+    if (!scene || (g_probe.clearKnown && g_probe.clear == colour))
+        return;
+    g_probe.clear = colour;
+    g_probe.clearKnown = true;
+    Log::Write("Free camera: the scene is cleared with %u, %u, %u", (colour >> 16) & 0xFF, (colour >> 8) & 0xFF,
+               colour & 0xFF);
+}
+
+void FreeCam::BeforeCopy(IDirect3DDevice9* device, IDirect3DSurface9* source, unsigned long long frame,
+                         const Fxaa::Originals& originals)
+{
+    if (!g_probe.pending || frame == g_probe.frame || !source)
+        return;
+    g_probe.pending = false;
+    g_probe.frame = frame; // the first copy of the frame only
+    IDirect3DSurface9* backBuffer = nullptr;
+    D3DSURFACE_DESC screen{}, desc{};
+    if (FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &backBuffer)))
+        return;
+    const bool ok = SUCCEEDED(backBuffer->GetDesc(&screen)) && SUCCEEDED(source->GetDesc(&desc));
+    backBuffer->Release();
+    if (!ok || desc.Width != screen.Width || desc.Height != screen.Height || !(desc.Usage & D3DUSAGE_RENDERTARGET) ||
+        desc.MultiSampleType != D3DMULTISAMPLE_NONE ||
+        (desc.Format != D3DFMT_X8R8G8B8 && desc.Format != D3DFMT_A8R8G8B8))
+        return;
+    g_probe.source = source;
+    if (!g_probe.clearKnown)
+        return;
+    if (g_probe.width != desc.Width || g_probe.height != desc.Height || g_probe.format != desc.Format)
+    {
+        FreeCam::BeforeReset();
+        g_probe.source = source;
+        g_probe.width = desc.Width;
+        g_probe.height = desc.Height;
+        g_probe.format = desc.Format;
+    }
+    if (!g_probe.sample &&
+        (FAILED(device->CreateRenderTarget(PROBE_W, PROBE_H, desc.Format, D3DMULTISAMPLE_NONE, 0, FALSE,
+                                           &g_probe.sample, nullptr)) ||
+         FAILED(device->CreateOffscreenPlainSurface(PROBE_W, PROBE_H, desc.Format, D3DPOOL_SYSTEMMEM,
+                                                    &g_probe.readback, nullptr)) ||
+         FAILED(device->CreateTexture(desc.Width, desc.Height, 1, D3DUSAGE_RENDERTARGET, desc.Format, D3DPOOL_DEFAULT,
+                                      &g_probe.goodTexture, nullptr)) ||
+         FAILED(g_probe.goodTexture->GetSurfaceLevel(0, &g_probe.goodFrame))))
+    {
+        FreeCam::BeforeReset();
+        g_probe.source = source;
+        return; // tried again at the next frame
+    }
+    if (FAILED(originals.StretchRect(device, source, nullptr, g_probe.sample, nullptr, D3DTEXF_POINT)) ||
+        FAILED(device->GetRenderTargetData(g_probe.sample, g_probe.readback)))
+        return;
+    D3DLOCKED_RECT locked{};
+    if (FAILED(g_probe.readback->LockRect(&locked, nullptr, D3DLOCK_READONLY)))
+        return;
+    unsigned background = 0;
+    const int cr = (g_probe.clear >> 16) & 0xFF, cg = (g_probe.clear >> 8) & 0xFF, cb = g_probe.clear & 0xFF;
+    for (UINT y = 0; y < PROBE_H; ++y)
+    {
+        const uint32_t* row =
+            reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(locked.pBits) + y * locked.Pitch);
+        for (UINT x = 0; x < PROBE_W; ++x)
+        {
+            const uint32_t c = row[x];
+            if (std::abs(int((c >> 16) & 0xFF) - cr) <= PROBE_TOLERANCE &&
+                std::abs(int((c >> 8) & 0xFF) - cg) <= PROBE_TOLERANCE &&
+                std::abs(int(c & 0xFF) - cb) <= PROBE_TOLERANCE)
+                ++background;
+        }
+    }
+    g_probe.readback->UnlockRect();
+    const bool white = background * 100 >= PROBE_W * PROBE_H * PROBE_PERCENT;
+    if (!white)
+    {
+        g_probe.goodValid = true;
+        g_probe.goodCamera = g_probe.camera;
+        std::memcpy(g_probe.goodPos, g_probe.pos, sizeof(g_probe.pos));
+        g_probe.goodFrameValid =
+            SUCCEEDED(originals.StretchRect(device, source, nullptr, g_probe.goodFrame, nullptr, D3DTEXF_NONE));
+        return;
+    }
+    // Nothing to see from here: the last good frame is shown, and the view goes back there.
+    if (g_probe.goodFrameValid)
+        originals.StretchRect(device, g_probe.goodFrame, nullptr, source, nullptr, D3DTEXF_NONE);
+    if (g_probe.goodValid && g_probe.goodCamera == g_probe.camera)
+    {
+        float delta[3];
+        for (int i = 0; i < 3; ++i)
+            delta[i] = g_probe.goodPos[i] - g_probe.pos[i];
+        if (g_flight.flying)
+            std::memcpy(g_flight.pos, g_probe.goodPos, sizeof(g_probe.goodPos));
+        else
+        {
+            std::memcpy(g_probe.push, delta, sizeof(delta));
+            g_probe.pushPending = true;
+        }
+    }
+    if (GetTickCount() - g_probe.logged > 5000)
+    {
+        g_probe.logged = GetTickCount();
+        Log::Write("Free camera: nothing but the background at (%.0f, %.0f, %.0f) (%u%%), back to the last good view",
+                   g_probe.pos[0], g_probe.pos[1], g_probe.pos[2], background * 100 / (PROBE_W * PROBE_H));
+    }
+}
+
+void FreeCam::BeforeReset()
+{
+    Free(g_probe.sample);
+    Free(g_probe.readback);
+    Free(g_probe.goodFrame);
+    Free(g_probe.goodTexture);
+    g_probe.goodFrameValid = false;
+    g_probe.source = nullptr;
+    g_probe.width = 0;
+}
+
+bool FreeCam::TakePushBack(float delta[3])
+{
+    if (!g_probe.pushPending)
+        return false;
+    g_probe.pushPending = false;
+    std::memcpy(delta, g_probe.push, sizeof(g_probe.push));
+    return true;
 }
 
 bool FreeCam::Available()

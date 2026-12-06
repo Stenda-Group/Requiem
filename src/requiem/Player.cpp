@@ -3,6 +3,7 @@
 #include "Actors.h"
 #include "FreeCam.h"
 #include "Game.h"
+#include "Input.h"
 #include "Log.h"
 #include "Overlay.h"
 #include "Pattern.h"
@@ -313,6 +314,8 @@ namespace
         g_flyingHitman = (s.noclip || testing) && hitman ? hitman : nullptr;
         if (g_flyingHitman)
             HookOnGround(hitman);
+        // The game no longer sees the movement keys: 47 does not run in the air.
+        Input::MuteMovement((s.noclip || testing) && hitman && !s.freeCam);
         if (!(s.noclip || testing) || !hitman || Overlay::IsOpen() || s.freeCam)
         {
             if (!(s.noclip || testing) || !hitman)
@@ -324,14 +327,25 @@ namespace
         const DWORD now = GetTickCount();
         const float dt = (std::min)(0.1f, (now - g_noclip.lastTick) / 1000.f);
         g_noclip.lastTick = now;
-        float speed = s.noclipSpeed * dt * (KeyDown(VK_SHIFT) ? 3.f : 1.f);
-        // Glacier is Y-up, in centimetres, left-handed. Measured in game: 47 faces -row 0 of
-        // his matrix and his right is -row 2. Only the horizontal part of each is used, so W
-        // stays level whatever the slope.
-        float forward[3] = {-g_noclip.mat[0], 0.f, -g_noclip.mat[2]};
-        float right[3] = {-g_noclip.mat[6], 0.f, -g_noclip.mat[8]};
-        Flatten(right);
-        Flatten(forward);
+        // As the WOA SDK's no clip: 5 m/s (Shift 20), along the camera, so W flies where the
+        // view looks, up or down included. Glacier is Y-up, in centimetres.
+        const float metres = s.noclipSpeed * 100.f;
+        float speed = metres * dt * (KeyDown(VK_SHIFT) ? 4.f : 1.f);
+        float forward[3], right[3], view[9], viewPos[3];
+        if (FreeCam::View(view, viewPos))
+        {
+            // The camera's rows: forward, up, right.
+            std::memcpy(forward, view, sizeof(forward));
+            std::memcpy(right, view + 6, sizeof(right));
+        }
+        else
+        {
+            // No camera to read: 47's own facing, level (he faces -row 0, his right is -row 2).
+            forward[0] = -g_noclip.mat[0], forward[1] = 0.f, forward[2] = -g_noclip.mat[2];
+            right[0] = -g_noclip.mat[6], right[1] = 0.f, right[2] = -g_noclip.mat[8];
+            Flatten(right);
+            Flatten(forward);
+        }
         float move[3] = {};
         const float f = (KeyDown('W') || KeyDown('Z') ? 1.f : 0.f) - (KeyDown('S') ? 1.f : 0.f);
         const float r = (KeyDown('D') ? 1.f : 0.f) - (KeyDown('A') || KeyDown('Q') ? 1.f : 0.f);
@@ -340,8 +354,8 @@ namespace
         if (testing)
         {
             const bool rising = GetTickCount() - g_noclipTest.startedAt < 2000;
-            u = rising ? g_noclipTest.up / s.noclipSpeed : 0.f;
-            fw = rising ? 0.f : g_testAhead / s.noclipSpeed;
+            u = rising ? g_noclipTest.up / metres : 0.f;
+            fw = rising ? 0.f : g_testAhead / metres;
         }
         // At the edge of the level the view stops (FreeCam::ViewHeld): 47 stops too, where
         // the view was still inside, instead of flying on out of sight.
@@ -349,6 +363,15 @@ namespace
             std::memcpy(g_noclip.feet, g_noclip.inside, sizeof(g_noclip.feet));
         else
             std::memcpy(g_noclip.inside, g_noclip.feet, sizeof(g_noclip.feet));
+        // A room that shows nothing but the background (FreeCam::BeforeCopy): 47 goes back by
+        // as much as the view.
+        float back[3];
+        if (FreeCam::TakePushBack(back))
+            for (int i = 0; i < 3; ++i)
+            {
+                g_noclip.feet[i] += back[i];
+                g_noclip.inside[i] += back[i];
+            }
         for (int i = 0; i < 3; ++i)
             move[i] = (forward[i] * fw + right[i] * r) * speed;
         move[1] += u * speed;

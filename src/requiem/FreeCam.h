@@ -16,6 +16,7 @@
 //    in photo mode the wheel zooms instead;
 //  - the teleport key puts 47 where the camera is.
 #pragma once
+#include "Fxaa.h"
 
 namespace FreeCam
 {
@@ -47,4 +48,17 @@ namespace FreeCam
 
     // True when the view was held at the edge of the level on the last frame drawn.
     bool ViewHeld();
+
+    // The white screen inside a room. A room can hold the camera and still show nothing but
+    // the background (above the sky of the first level, for one): the rooms do not tell.
+    // While flying, the picture itself is looked at, on the game's first copy of the frame:
+    // a frame almost entirely of the colour the scene was cleared with shows the last good
+    // frame instead, and the view goes back to where that frame was taken. 47 is moved by the
+    // same amount (TakePushBack), so that the third-person view follows.
+    void BeforeCopy(IDirect3DDevice9* device, IDirect3DSurface9* source, unsigned long long frame,
+                    const Fxaa::Originals& originals);
+    void OnClear(IDirect3DDevice9* device, DWORD rects, DWORD flags, D3DCOLOR colour);
+    void BeforeReset();
+    // How far the no clip must move 47 back, once (game thread).
+    bool TakePushBack(float delta[3]);
 }

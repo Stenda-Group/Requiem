@@ -38,7 +38,7 @@
 - 💾 **Save whenever you like** — no more save limit on Normal and Expert; Professional keeps its rule (can be turned off).
 - 🚀 **A launcher** — install, update, settings and mods in one window, in five languages.
 - 📸 **Photo mode** — the game stands still and the camera flies free: focal length, tilt, depth of field, filters, exposure, vignette, grain and cinema bars; a PNG without the interface.
-- 🎛️ **An in-game menu** — player options, no clip and free camera (the view stays inside the level), every mission unlocked, places remembered per mission, and a Developer tab with the engine's wireframe view.
+- 🎛️ **An in-game menu** — player options, no clip that flies where you look and free camera (the view stays inside the level, never in the white void), every mission unlocked, places remembered per mission, and a Developer tab with the engine's wireframe view.
 - 🔌 **Mods** as plain DLLs, with a [one-header SDK](sdk/RequiemMod.h).
 
 ## Install

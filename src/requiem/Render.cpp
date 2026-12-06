@@ -60,6 +60,7 @@ namespace
     constexpr int VT_DEVICE_CREATETEXTURE = 23;
     constexpr int VT_DEVICE_CREATEDEPTHSTENCIL = 29;
     constexpr int VT_DEVICE_STRETCHRECT = 34;
+    constexpr int VT_DEVICE_CLEAR = 43;
     constexpr int VT_DEVICE_SETSCISSORRECT = 75;
     constexpr int VT_DEVICE_SETTEXTURE = 65;
     constexpr int VT_DEVICE_SETSAMPLERSTATE = 69;
@@ -259,6 +260,7 @@ namespace
         Fxaa::BeforeReset();
         Post::BeforeReset();
         Instinct::BeforeReset();
+        FreeCam::BeforeReset();
         Textures::BeforeReset(device);
         const HRESULT hr = o_Reset(device, parameters);
         if (SUCCEEDED(hr) && parameters)
@@ -385,11 +387,24 @@ namespace
     HRESULT STDMETHODCALLTYPE h_StretchRect(IDirect3DDevice9* device, IDirect3DSurface9* src, const RECT* sr,
                                             IDirect3DSurface9* dst, const RECT* dr, D3DTEXTUREFILTERTYPE filter)
     {
+        // First: the raw scene, before any of Requiem's passes.
+        FreeCam::BeforeCopy(device, src, g_state.frames, {o_SetTexture, o_SetSamplerState, o_StretchRect});
         Post::BeforeCopy(device, src, g_state.frames, {o_SetTexture, o_SetSamplerState, o_StretchRect});
         Fxaa::BeforeCopy(device, src, g_state.frames, {o_SetTexture, o_SetSamplerState, o_StretchRect});
         Instinct::BeforeCopy(device, src, g_state.frames, {o_SetTexture, o_SetSamplerState, o_StretchRect});
         Post::AfterCopies(device, src, g_state.frames, {o_SetTexture, o_SetSamplerState, o_StretchRect});
         return o_StretchRect(device, src, sr, dst, dr, filter);
+    }
+
+    // The colour the scene is cleared with: what the free camera takes for "nothing to see".
+    using FnClear = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, DWORD, const D3DRECT*, DWORD, D3DCOLOR, float,
+                                                DWORD);
+    FnClear o_Clear = nullptr;
+    HRESULT STDMETHODCALLTYPE h_Clear(IDirect3DDevice9* device, DWORD count, const D3DRECT* rects, DWORD flags,
+                                      D3DCOLOR colour, float z, DWORD stencil)
+    {
+        FreeCam::OnClear(device, count, flags, colour);
+        return o_Clear(device, count, rects, flags, colour, z, stencil);
     }
 
     // Instinct colours the actors' meshes by drawing them a second time, right after the
@@ -414,6 +429,8 @@ namespace
                         reinterpret_cast<void**>(&o_CreateDepthStencil), "Device::CreateDepthStencilSurface");
         ReplaceInVtable(device, VT_DEVICE_STRETCHRECT, reinterpret_cast<void*>(&h_StretchRect),
                         reinterpret_cast<void**>(&o_StretchRect), "Device::StretchRect");
+        ReplaceInVtable(device, VT_DEVICE_CLEAR, reinterpret_cast<void*>(&h_Clear),
+                        reinterpret_cast<void**>(&o_Clear), "Device::Clear");
         ReplaceInVtable(device, VT_DEVICE_SETSCISSORRECT, reinterpret_cast<void*>(&h_SetScissor),
                         reinterpret_cast<void**>(&o_SetScissor), "Device::SetScissorRect");
         D3DCAPS9 caps{};

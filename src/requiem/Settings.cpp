@@ -123,7 +123,9 @@ void Config::Load(const std::wstring& folder)
     s.infiniteClip = ReadInt(L"Player", L"infinite_clip", s.infiniteClip) != 0;
     s.timeScale = ReadFloat(L"Player", L"time_scale", s.timeScale);
     s.slowMotion = ReadFloat(L"Player", L"slow_motion", s.slowMotion);
-    s.noclipSpeed = ReadFloat(L"Player", L"noclip_speed", s.noclipSpeed);
+    // In metres a second since the WOA SDK's speed became the default (the old noclip_speed was
+    // in centimetres, 400 by default: left aside).
+    s.noclipSpeed = std::clamp(ReadFloat(L"Player", L"noclip_metres_per_second", s.noclipSpeed), 0.5f, 50.f);
     s.freeCamSpeed = ReadFloat(L"Player", L"free_camera_speed", s.freeCamSpeed);
     s.freeCamSensitivity = ReadFloat(L"Player", L"free_camera_sensitivity", s.freeCamSensitivity);
     s.freeCamFreeze = ReadInt(L"Player", L"free_camera_freeze", s.freeCamFreeze) != 0;
@@ -232,8 +234,8 @@ void Config::Save()
     WriteValue(L"Player", L"time_scale", number);
     swprintf_s(number, L"%.2f", s.slowMotion);
     WriteValue(L"Player", L"slow_motion", number);
-    swprintf_s(number, L"%.0f", s.noclipSpeed);
-    WriteValue(L"Player", L"noclip_speed", number);
+    swprintf_s(number, L"%.1f", s.noclipSpeed);
+    WriteValue(L"Player", L"noclip_metres_per_second", number);
     swprintf_s(number, L"%.0f", s.freeCamSpeed);
     WriteValue(L"Player", L"free_camera_speed", number);
     swprintf_s(number, L"%.3f", s.freeCamSensitivity);

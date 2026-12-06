@@ -43,4 +43,9 @@ namespace Input
     // DirectInput (VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2), the
     // keyboard through Windows, only while the game's window is in front.
     bool Held(int vk);
+
+    // No clip: the game no longer sees the keys that move 47 (W A S D, Z Q of an AZERTY
+    // keyboard, the arrows, Shift, Space, Ctrl), so he stands still instead of running in the
+    // air; Requiem reads them through Windows. Every other key still reaches the game.
+    void MuteMovement(bool on);
 }

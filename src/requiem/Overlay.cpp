@@ -839,9 +839,9 @@ namespace
         ImGui::Checkbox("No clip", &settings.noclip);
         ImGui::SameLine();
         ImGui::SetNextItemWidth(Em() * 9.f);
-        ImGui::SliderFloat("##noclipspeed", &settings.noclipSpeed, 50.f, 2000.f, "%.0f / s");
-        Note("Fly through walls: W/Z forward, S back, A/Q and D sideways, Space up, Ctrl down, Shift faster. "
-             "Off again at every start.");
+        ImGui::SliderFloat("##noclipspeed", &settings.noclipSpeed, 0.5f, 20.f, "%.1f m/s");
+        Note("Fly through walls where the camera looks (the mouse turns it): W/Z forward, S back, A/Q and D "
+             "sideways, Space up, Ctrl down, Shift four times faster. 47 stays still. Off again at every start.");
 
         SectionTitle("Places");
         {
@@ -1835,8 +1835,41 @@ namespace
         return names[reason];
     }
 
+    // The same names for one of them (the people and the bodies; the events keep their name).
+    const char* ReasonOne(int reason)
+    {
+        static const char* const en[] = {"INNOCENT KILLED", "POLICE OFFICER KILLED", "GUARD KILLED", "INNOCENT HURT",
+                                         "POLICE OFFICER HURT", "GUARD HURT", "WITNESS", "BODY FOUND"};
+        static const char* const fr[] = {"INNOCENT TUÉ", "POLICIER TUÉ", "GARDE TUÉ", "INNOCENT BLESSÉ",
+                                         "POLICIER BLESSÉ", "GARDE BLESSÉ", "TÉMOIN", "CORPS DÉCOUVERT"};
+        static const char* const es[] = {"INOCENTE MUERTO", "POLICÍA MUERTO", "GUARDIA MUERTO", "INOCENTE HERIDO",
+                                         "POLICÍA HERIDO", "GUARDIA HERIDO", "TESTIGO", "CUERPO HALLADO"};
+        static const char* const it[] = {"INNOCENTE UCCISO", "POLIZIOTTO UCCISO", "GUARDIA UCCISA", "INNOCENTE FERITO",
+                                         "POLIZIOTTO FERITO", "GUARDIA FERITA", "TESTIMONE", "CORPO SCOPERTO"};
+        if (reason < 0 || reason >= int(std::size(en)))
+            return ReasonText(reason);
+        const std::string language = Language();
+        const char* const* names = language == "fr" ? fr : language == "es" ? es : language == "it" ? it : en;
+        return names[reason];
+    }
+
+    // One reason with its count: the number first, as one says it ("1 WITNESS", "2 BODIES
+    // FOUND"); the events (cover blown, blood, spotted) "SPOTTED ×2". Russian keeps the name
+    // first ("СВИДЕТЕЛИ 2"): a number before it would need three endings.
+    std::string CountedReason(int reason, int count)
+    {
+        const char* name = ReasonText(reason);
+        if (reason == int(Rating::Reason::Camera))
+            return name;
+        if (reason > int(Rating::Reason::Camera))
+            return count > 1 ? std::string(name) + " ×" + std::to_string(count) : std::string(name);
+        if (Language() == "ru")
+            return std::string(name) + " " + std::to_string(count);
+        return std::to_string(count) + " " + (count == 1 ? ReasonOne(reason) : name);
+    }
+
     // What costs the rating: the reason that rose last first, then the others in their order,
-    // three at most ("WITNESSES 2 / BODIES FOUND 1 / ..."). The camera has no count.
+    // three at most ("2 WITNESSES / 1 BODY FOUND / ..."). The camera has no count.
     std::string RatingText(const Rating::State& r)
     {
         std::vector<int> order;
@@ -1850,9 +1883,7 @@ namespace
         {
             if (!text.empty())
                 text += " / ";
-            text += ReasonText(order[i]);
-            if (order[i] != int(Rating::Reason::Camera))
-                text += " " + std::to_string(r.counts[order[i]]);
+            text += CountedReason(order[i], r.counts[order[i]]);
         }
         if (order.size() > 3)
             text += " / +" + std::to_string(order.size() - 3);
@@ -2094,6 +2125,9 @@ namespace
 
     // During Instinct, a white dot over the head of everyone who could see through 47's
     // disguise (Awareness: an awake actor dressed like him), through the walls too.
+    // Above the head bone (the base of the skull): 26 cm sat on caps and hair (Julien: higher).
+    constexpr float HEAD_DOT_LIFT = 42.f;
+
     void Enforcers()
     {
         const float strength = Instinct::Strength();
@@ -2109,7 +2143,7 @@ namespace
         {
             if (!w.canUnmask || !w.hasHead)
                 continue;
-            const float d[3] = {w.head[0] - cp[0], w.head[1] + 26.f - cp[1], w.head[2] - cp[2]};
+            const float d[3] = {w.head[0] - cp[0], w.head[1] + HEAD_DOT_LIFT - cp[1], w.head[2] - cp[2]};
             const float z = d[0] * cm[0] + d[1] * cm[1] + d[2] * cm[2];
             if (z < 30.f)
                 continue;
