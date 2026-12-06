@@ -34,6 +34,7 @@
 - 🚫 **Trespassing and suspicion**, as in the later games — shown over the health bar: trespassing, suspicious, spotted; while trespassing, Instinct marks the guards who would stop 47.
 - 🥷 **Silent Assassin, live** — over the health bar while the rating holds, then what cost it (witnesses, bodies found, camera, people killed or hurt), counted as the game counts it at the end.
 - ⏩ **Straight to the main menu** — no copyright nor profile screen: the profile played last is loaded, or one is created under your Windows name (can be turned off).
+- 🔓 **Every weapon and upgrade** — the briefing offers all the weapons 47 can bring home and every upgrade, free and from the first mission; nothing of it is written to the profile (can be turned off).
 - 💾 **Save whenever you like** — no more save limit on Normal and Expert; Professional keeps its rule (can be turned off).
 - 🚀 **A launcher** — install, update, settings and mods in one window, in five languages.
 - 🎛️ **An in-game menu** — player options, no clip and free camera (the view stays inside the level), every mission unlocked, places remembered per mission, and a Developer tab with the engine's wireframe view.

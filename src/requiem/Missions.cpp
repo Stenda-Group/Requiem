@@ -182,3 +182,18 @@ int Missions::Difficulty()
         return -1;
     }
 }
+
+unsigned char* Missions::LevelLinking()
+{
+    if (!g_gameData || !g_levelLinking)
+        return nullptr;
+    __try
+    {
+        uint8_t* game = *g_gameData;
+        return game ? game + g_levelLinking : nullptr;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return nullptr;
+    }
+}

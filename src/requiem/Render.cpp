@@ -4,6 +4,7 @@
 #include "Actors.h"
 #include "Awareness.h"
 #include "Rating.h"
+#include "Arsenal.h"
 #include "Developer.h"
 #include "Mods.h"
 #include "FreeCam.h"
@@ -178,6 +179,7 @@ namespace
             Actors::Frame();
             Awareness::Frame();
             Rating::Frame();
+            Arsenal::Frame();
             Developer::Frame();
             Mods::Frame();
             Display::BeforeFrame(engine);

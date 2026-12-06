@@ -16,6 +16,7 @@
 #include "Muffle.h"
 #include "Player.h"
 #include "Actors.h"
+#include "Arsenal.h"
 #include "Awareness.h"
 #include "Rating.h"
 #include "Developer.h"
@@ -111,6 +112,7 @@ extern "C" __declspec(dllexport) void __cdecl RequiemStart()
     Player::Install();
     Gamepad::Install();
     Missions::Install();
+    Arsenal::Install();
     Profiles::Install();
     Movement::Install();
     Instinct::Install();

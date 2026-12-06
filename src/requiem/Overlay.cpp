@@ -10,6 +10,7 @@
 #include "Textures.h"
 #include "Player.h"
 #include "Actors.h"
+#include "Arsenal.h"
 #include "Awareness.h"
 #include "Rating.h"
 #include "Developer.h"
@@ -512,6 +513,10 @@ namespace
                 Row("HD textures", "%s", t.available ? "Off" : "None installed");
         }
         Row("Missions", "%s", Config::Get().unlockMissions ? "All unlocked" : "The profile's progress");
+        if (Config::Get().unlockWeapons && Arsenal::Added() > 0)
+            Row("Weapons", "All unlocked (%d entries completed, not saved to the profile)", Arsenal::Added());
+        else
+            Row("Weapons", "%s", Config::Get().unlockWeapons ? "All unlocked" : "The profile's own");
         {
             const Gamepad::Status pad = Gamepad::Get();
             Row("Controller", "%s", !Config::Get().gamepad ? "Off"
@@ -1117,6 +1122,11 @@ namespace
         Note("Right above the health bar: \"Silent Assassin\" while the mission would still end with it, "
              "then what cost it (witnesses, bodies found, caught on camera, people killed or hurt who were "
              "not targets), counted as the game counts them at the end.");
+        ImGui::Checkbox("Unlock every weapon and upgrade", &settings.unlockWeapons);
+        Note("In the briefing, the twenty-one weapons 47 can bring home from the missions, and every "
+             "upgrade of the custom weapons and of the equipment, at no cost and whatever tier the campaign "
+             "has reached; fitting an upgrade stays your choice. Nothing is written to the profile: "
+             "turning this off gives back exactly what it has earned.");
         ImGui::Checkbox("Save as often as you like", &settings.freeSaves);
         Note("In a mission, Save in the pause menu no longer stops at the difficulty's limit (7 on Normal, "
              "3 on Expert). Professional keeps its rule: no saving.");

@@ -660,6 +660,7 @@ const SCHEMA = [
     ['Game.auto_profile', 'toggle', 'profile', '1'],
     ['Game.unlock_missions', 'toggle', 'unlock', '0'],
     ['Game.free_saves', 'toggle', 'saves', '1'],
+    ['Game.unlock_weapons', 'toggle', 'arsenal', '1'],
     ['Game.trespass_hud', 'toggle', 'trespass', '1'],
     ['Game.suspicion_hud', 'toggle', 'suspicion', '1'],
     ['Game.rating_hud', 'toggle', 'rating', '1'],

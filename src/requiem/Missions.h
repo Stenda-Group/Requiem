@@ -22,4 +22,7 @@ namespace Missions
 
     // The difficulty being played: 0 Rookie, 1 Normal, 2 Expert, 3 Professional; -1 unknown.
     int Difficulty();
+
+    // ZLevelLinking in the game data (the profile is 8 bytes in); nullptr before it exists.
+    unsigned char* LevelLinking();
 }
