@@ -4,7 +4,7 @@
 
 <br>
 
-![Version](https://img.shields.io/badge/version-0.1.2-d7141e?style=for-the-badge&labelColor=111113)
+![Version](https://img.shields.io/badge/version-0.1.3-d7141e?style=for-the-badge&labelColor=111113)
 ![Game](https://img.shields.io/badge/Hitman-Blood%20Money-d7141e?style=for-the-badge&labelColor=111113)
 ![Platform](https://img.shields.io/badge/Windows-Steam-f2f2f2?style=for-the-badge&labelColor=111113)
 
