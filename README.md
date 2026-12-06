@@ -26,7 +26,7 @@
 ## What it does
 
 - 🖥️ **Any screen** — up to 4K and 32:9, wider field of view, a bigger HUD, borderless window.
-- 🎨 **Sharper pictures** — HD textures made on your own PC by an AI upscaler (keeping the grain of skin and cloth), antialiasing, ambient occlusion (SSAO, at half size on slower cards), sharpening, a glow around light, softer light and livelier colours (each level's dull tint can be toned down), better shadows and filtering.
+- 🎨 **Sharper pictures** — HD textures enlarged by an AI upscaler (keeping the grain of skin and cloth), downloaded by the launcher or made on your own PC, antialiasing, ambient occlusion (SSAO, at half size on slower cards), sharpening, a glow around light, softer light and livelier colours (each level's dull tint can be toned down), better shadows and filtering.
 - 🏃 **High frame rates** — 47 no longer gets stuck in doorways above 60 fps, with no frame cap.
 - 🎮 **Xbox controller**, menus included.
 - 👁️ **Instinct** — hold the upper side button of the mouse (or a controller button, both can be changed): the world turns grey and muffled, and the people around 47 are outlined through the walls, moving live; targets in red, and a white dot over whoever can see through his disguise.

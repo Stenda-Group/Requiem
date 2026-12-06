@@ -9,6 +9,7 @@ namespace Requiem.Launcher.Hd
     // The generator from a command line, for development and checks:
     //
     //   Requiem.exe --hd scan [game folder]     every texture of the game, checked against the dump
+    //   Requiem.exe --hd download [game folder] the published pack, downloaded and put in place
     //
     // Requiem.exe is a window program: its output reaches a console only when it is redirected
     // (a pipe or a file), or through the console of the shell that started it.
@@ -45,8 +46,19 @@ namespace Requiem.Launcher.Hd
                         return Scan(folder);
                     case "generate":
                         return Generate(folder, options);
+                    case "download":
+                        {
+                            var end = HdTextures.Download(e =>
+                            {
+                                if (e["stage"] as string != "downloading" || e.ContainsKey("received") &&
+                                    Convert.ToInt64(e["received"]) % (64L << 20) < (1L << 20))
+                                    Console.WriteLine("{0} {1:P0}", e["stage"], e["value"]);
+                            }, folder).GetAwaiter().GetResult();
+                            Console.WriteLine("unpacked {0} textures from {1}", end["unpacked"], end["tag"]);
+                            return 0;
+                        }
                     default:
-                        Console.WriteLine("Requiem.exe --hd scan|generate [--esrgan <folder>] [--only <hash,...>] [--force] " +
+                        Console.WriteLine("Requiem.exe --hd scan|generate|download [--esrgan <folder>] [--only <hash,...>] [--force] " +
                                           "[--max <px>] [--no-pause] [game folder]");
                         return 2;
                 }

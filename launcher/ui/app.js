@@ -63,7 +63,14 @@ const Sample = {
     switch (cmd) {
       case 'state': return this.state();
       case 'latest': return { version: '0.1.1', date: '2026-12-04T10:00:00Z', page: 'https://github.com/Stenda-Group/Requiem/releases', installable: true, size: 1200000, notes: '## What is new\n\n- **Launcher**: install, update and play from one window.\n- Borderless window fixed after a resolution change.' };
-      case 'hdCheck': return { total: 6213, todo: 6213 - this.made };
+      case 'hdCheck': return { total: 6213, todo: 6213 - this.made, pack: { tag: 'textures-1', size: 2549928685, parts: 2, left: 2549928685 } };
+      case 'hdDownload':
+        for (let i = 0; i <= 40; i++) {
+          const received = Math.round(2549928685 * i / 40);
+          listeners.progress?.forEach(f => f({ task: 'hd', stage: i % 20 === 19 ? 'unpacking' : 'downloading', value: 0.97 * i / 40, received, size: 2549928685 }));
+          await new Promise(r => setTimeout(r, 80));
+        }
+        this.made = 6213; return { unpacked: 6213, state: this.state() };
       case 'settings': return this.settings;
       case 'setSetting': this.settings[args.key] = args.value; return true;
       case 'setLanguage': this.language = args.language; return true;
@@ -397,6 +404,12 @@ const playable = s => !!(s.supported || s.untested);
 // A generation runs in the launcher, whoever started it (this page may have been reloaded).
 const hdBusy = () => !!(state.hd && state.hd.busy);
 const hdMissing = () => !!(hd && !hd.error && hd.todo > 0);
+// A pack to download (GitHub): the usual way to get them; making them on this PC is the other.
+const hdPack = () => (hd && !hd.error && hd.pack) || null;
+const bytes = n => {
+  const gb = n >= 1e9, v = n / (gb ? 1e9 : 1e6);
+  return v.toLocaleString(I18n.locale(), { maximumFractionDigits: gb ? 1 : 0 }) + '\u00a0' + t(gb ? 'unit.gb' : 'unit.mb');
+};
 // What the AI does on a recent graphics card: about 0.3 s a texture.
 const hdMinutes = n => Math.max(1, Math.ceil(n * 0.3 / 60));
 
@@ -416,7 +429,7 @@ function renderRelease() {
     if (!s.installed) { label = t('home.install', { v: latest.version }); task = 'install'; }
     else if (newer(latest.version, s.installed)) { label = t('home.update', { v: latest.version }); task = 'install'; }
   }
-  if (!label && s.found && playable(s) && s.installed && hdMissing() && !hdBusy()) { label = t('home.getPack'); task = 'hd'; }
+  if (!label && s.found && playable(s) && s.installed && hdMissing() && !hdBusy()) { label = t(hdPack() ? 'home.download' : 'home.getPack'); task = 'hd'; }
   primary.dataset.task = task || '';
   primary.classList.toggle('hidden', !label);
   primary.classList.toggle('accent', !!label);
@@ -424,7 +437,8 @@ function renderRelease() {
   if (label) primary.textContent = label;
   // installing Requiem goes on with the HD textures, unless the box is unticked
   withPack.classList.toggle('hidden', !(task === 'install' && hdMissing() && !hdBusy()));
-  if (hdMissing()) withPack.querySelector('span').textContent = t('home.withPack', { min: hdMinutes(hd.todo) });
+  if (hdMissing()) withPack.querySelector('span').textContent =
+    hdPack() ? t('home.withDownload', { size: bytes(hdPack().left) }) : t('home.withPack', { min: hdMinutes(hd.todo) });
 }
 
 async function loadLatest() {
@@ -488,6 +502,7 @@ on('progress', m => {
     let line = t('nav.textures') + ' · ' + stage;
     if (m.stage === 'generating' && m.total) line += ` · ${hdCount(m)}`;
     if (m.stage === 'generating' && m.remaining > 0) line += ' · ' + hdLeft(m);
+    if (m.stage === 'downloading' && m.size) line += ` · ${bytes(m.received)} / ${bytes(m.size)}`;
     fill($('#install-progress'), line);
   }
 });
@@ -526,14 +541,16 @@ async function installRequiem() {
   renderState();
 }
 
-async function makeHd() {
+// Downloaded when a pack is published, made on this PC otherwise (or when asked: "make").
+async function makeHd(make) {
   if (hdBusy()) return;
+  const download = make !== true && !!hdPack();
   if (state.hd) state.hd.busy = true;
   renderState(); renderHd();
   try {
-    const end = await call('hdGenerate');
+    const end = await call(download ? 'hdDownload' : 'hdGenerate');
     state = end.state;
-    toast(t('toast.hdMade'), 'good');
+    toast(t(download ? 'toast.hdDownloaded' : 'toast.hdMade'), 'good');
     if (end.failed) toast(t('toast.hdFailed', { n: end.failed }));
   } catch (e) {
     toast(e.message, e.code === 'cancelled' ? 'good' : '');
@@ -548,7 +565,8 @@ async function makeHd() {
 }
 
 $('#primary').addEventListener('click', () => ($('#primary').dataset.task === 'hd' ? makeHd() : installRequiem()));
-$('#hd-go').addEventListener('click', makeHd);
+$('#hd-go').addEventListener('click', () => makeHd(true));
+$('#pack-go').addEventListener('click', () => makeHd());
 $('#hd-cancel').addEventListener('click', () => call('hdCancel'));
 
 $('#choose-folder').addEventListener('click', async () => {
@@ -586,29 +604,37 @@ async function loadHd(force) {
 }
 
 function renderHd() {
-  const name = $('#hd-name'), time = $('#hd-time'), go = $('#hd-go'), chips = [];
-  const running = hdBusy();
+  const name = $('#hd-name'), time = $('#hd-time'), size = $('#hd-size'), go = $('#hd-go'), get = $('#pack-go'), chips = [];
+  const running = hdBusy(), pack = hdPack(), n = v => v.toLocaleString(I18n.locale());
   time.textContent = '';
+  size.textContent = '';
   if (!state.found) {
     name.textContent = t('game.notFound');
   } else if (running && hdRun && hdRun.stage === 'generating' && hdRun.total) {
     name.textContent = hdCount(hdRun);
     if (hdRun.remaining > 0) { const left = hdLeft(hdRun); time.textContent = left.charAt(0).toUpperCase() + left.slice(1); }
+  } else if (running && hdRun && hdRun.stage === 'downloading' && hdRun.size) {
+    name.textContent = `${bytes(hdRun.received)} / ${bytes(hdRun.size)}`;
   } else if (!hd) {
     name.textContent = t('tex.scanning');
   } else if (hd.error) {
     name.textContent = t('err.' + hd.error);
   } else if (hd.todo === 0) {
-    name.textContent = t('tex.allMade', { total: hd.total.toLocaleString(I18n.locale()) });
+    name.textContent = t('tex.allIn', { total: n(hd.total) });
     chips.push(chip('chip.installed', 'green'));
   } else {
-    const made = hd.total - hd.todo, n = v => v.toLocaleString(I18n.locale());
-    name.textContent = made > 0 ? t('tex.toFinish', { todo: n(hd.todo), total: n(hd.total) }) : t('tex.toMake', { total: n(hd.total) });
+    const made = hd.total - hd.todo;
+    name.textContent = made > 0 ? t('tex.missing', { todo: n(hd.todo), total: n(hd.total) }) : t('tex.toGet', { total: n(hd.total) });
+    size.textContent = pack ? t('tex.packSize', { size: bytes(pack.left) }) : t('tex.noPack');
     time.textContent = t('tex.time', { min: hdMinutes(hd.todo) });
     if (made > 0) chips.push(chip('chip.partial', 'amber'));
   }
+  get.textContent = t(pack && pack.left < pack.size ? 'tex.resume' : 'tex.download');
+  get.classList.toggle('hidden', running || !hdMissing() || !pack);
+  get.disabled = busy || !state.found;
   go.textContent = t(hd && !hd.error && hd.todo < hd.total ? 'tex.resume' : 'tex.generate');
   go.classList.toggle('hidden', running || !hdMissing());
+  go.classList.toggle('accent', !pack);
   go.disabled = busy || !state.found;
   $('#hd-chips').innerHTML = chips.join('');
   $('#hd-cancel').classList.toggle('hidden', !running);

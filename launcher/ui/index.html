@@ -120,16 +120,16 @@
         </div>
         <div class="tex-grid">
           <article class="card" id="card-hd">
-            <header><span class="num">A</span><span data-i18n="tex.make"></span></header>
+            <header><span class="num">A</span><span data-i18n="tex.get"></span></header>
             <div class="big-line" id="hd-name" data-i18n="tex.scanning"></div>
-            <p class="sub" id="hd-time"></p>
-            <p class="sub" data-i18n="tex.makeHelp"></p>
+            <p class="sub" id="hd-size"></p>
+            <p class="sub" data-i18n="tex.getHelp"></p>
             <div class="chips" id="hd-chips"></div>
             <div id="hd-progress" class="progress hidden">
               <div class="progress-head"><span class="stage"></span><span class="value">0 %</span></div>
               <div class="track"><div class="fill"></div></div>
             </div>
-            <footer><button class="ghost accent hidden" id="hd-go"></button><button class="ghost hidden" id="hd-cancel" data-i18n="tex.cancel"></button></footer>
+            <footer><button class="ghost accent hidden" id="pack-go"></button><button class="ghost hidden" id="hd-cancel" data-i18n="tex.cancel"></button></footer>
           </article>
           <article class="card">
             <header><span class="num">B</span><span data-i18n="tex.inPlace"></span></header>
@@ -139,10 +139,12 @@
             <footer><button class="link" data-folder="textures" data-i18n="card.openFolder"></button></footer>
           </article>
           <article class="card">
-            <header><span class="num">C</span><span data-i18n="tex.upscaler"></span></header>
+            <header><span class="num">C</span><span data-i18n="tex.make"></span></header>
+            <p class="sub" id="hd-time"></p>
+            <p class="sub" data-i18n="tex.makeHelp"></p>
             <p class="sub" data-i18n="tex.upscalerHelp"></p>
             <div class="chips" id="upscaler-chips"></div>
-            <footer><button class="link" data-url="https://github.com/xinntao/Real-ESRGAN">github.com/xinntao/Real-ESRGAN</button></footer>
+            <footer><button class="ghost hidden" id="hd-go"></button><button class="link" data-url="https://github.com/xinntao/Real-ESRGAN">github.com/xinntao/Real-ESRGAN</button></footer>
           </article>
         </div>
       </section>
