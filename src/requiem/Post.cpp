@@ -304,7 +304,20 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
           tex2Dlod(source, float4(uv + float2(0, -t.y), 0, 0)).rgb + tex2Dlod(source, float4(uv + float2(0, t.y), 0, 0)).rgb) * 2;
     c += tex2Dlod(source, float4(uv + t * float2(-1, -1), 0, 0)).rgb + tex2Dlod(source, float4(uv + t * float2(1, -1), 0, 0)).rgb +
          tex2Dlod(source, float4(uv + t * float2(-1, 1), 0, 0)).rgb + tex2Dlod(source, float4(uv + t * float2(1, 1), 0, 0)).rgb;
-    return float4(c / 16 * step.w, 1);
+    return float4(c / 16 * step.w, step.z); // alpha: the share laid on the larger copy (local contrast)
+}
+)";
+
+    // The level's colour filter dosed: the scene as it was before the engine's filter, mixed
+    // with what the filter made of it.  c9: how much of the filter is kept (1: all of it).
+    const char* MIX_SHADER = R"(
+sampler2D sceneMap : register(s0);
+sampler2D beforeMap : register(s1);
+float4 dose : register(c9);
+
+float4 main(float2 uv : TEXCOORD0) : COLOR
+{
+    return float4(lerp(tex2Dlod(beforeMap, float4(uv, 0, 0)).rgb, tex2Dlod(sceneMap, float4(uv, 0, 0)).rgb, dose.x), 1);
 }
 )";
 
@@ -312,24 +325,20 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
     // distance, its glow): contrast adaptive sharpening, after AMD's FidelityFX CAS (sharpens
     // where the texture is soft, less where it already has contrast, so edges do not ring),
     // then the glow added.
-    // The level's colour filter is dosed first: the scene as it was before the engine's filter,
-    // mixed with what the filter made of it.
+    // Then the tone: local contrast ("clarity", the pixel against a wide blur of its
+    // surroundings), a gentle S-curve on the luminance, and vibrance (colour added where there is
+    // little, skin spared). The glow comes last.
     //   c8: 1 / width, 1 / height, sharpening (0..1), glow strength.
-    //   c9: how much of the level's filter is kept (1: all of it).
+    //   c10: clarity, vibrance, contrast (0..1).
     const char* FINISH_SHADER = R"(
 sampler2D sceneMap : register(s0);
-sampler2D beforeMap : register(s1);
+sampler2D localMap : register(s2);
 sampler2D glowMap : register(s3);
 float4 finish : register(c8);
-float4 dose : register(c9);
+float4 tone : register(c10);
 
-float3 At(float2 uv)
-{
-    float3 c = tex2Dlod(sceneMap, float4(uv, 0, 0)).rgb;
-    if (dose.x < 0.999)
-        c = lerp(tex2Dlod(beforeMap, float4(uv, 0, 0)).rgb, c, dose.x);
-    return c;
-}
+float3 At(float2 uv) { return tex2Dlod(sceneMap, float4(uv, 0, 0)).rgb; }
+float Luma(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
 
 float4 main(float2 uv : TEXCOORD0) : COLOR
 {
@@ -352,6 +361,38 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
         float3 w = amp * (-1 / lerp(8, 5, finish.z));
         c = saturate((b * w + d * w + f * w + h * w + e) / (1 + 4 * w));
     }
+    if (tone.x > 0)
+    {
+        // Clarity: the difference to the surroundings, softly limited so that a strong edge
+        // gets no halo, and kept off the deepest blacks and brightest whites.
+        float l = Luma(c);
+        float d = l - Luma(tex2Dlod(localMap, float4(uv, 0, 0)).rgb);
+        d = d / (1 + abs(d) * 6);
+        float room = saturate(min(l, 1 - l) * 4);
+        float nl = l + d * tone.x * 1.2 * room;
+        c = l > 0.0001 ? c * (nl / l) : c + nl;
+    }
+    if (tone.z > 0)
+    {
+        // An S-curve around a dark middle grey (the game is dark: 0.35 rather than 0.5).
+        float l = Luma(c);
+        const float p = 0.25;
+        float a = 1 + tone.z * 0.6;
+        float nl = l < p ? p * pow(saturate(l / p), a) : 1 - (1 - p) * pow(saturate((1 - l) / (1 - p)), a);
+        c = l > 0.0001 ? c * (nl / l) : c;
+    }
+    if (tone.y > 0)
+    {
+        // Vibrance: dull colours gain more than vivid ones; skin (red over green over blue,
+        // moderately saturated) gains little.
+        float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
+        float sat = mx > 0.0001 ? (mx - mn) / mx : 0;
+        float skin = smoothstep(0.0, 0.06, c.r - c.g) * smoothstep(0.0, 0.06, c.g - c.b) * (1 - smoothstep(0.35, 0.6, sat));
+        float gain = tone.y * 0.6 * (1 - sat) * (1 - 0.75 * skin);
+        float l = Luma(c);
+        c = lerp(l.xxx, c, 1 + gain);
+    }
+    c = saturate(c);
     if (finish.w > 0)
     {
         float3 glow = tex2Dlod(glowMap, float4(uv, 0, 0)).rgb * finish.w;
@@ -412,6 +453,13 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
     IDirect3DSurface9* g_bloomSurface[BLOOM_LEVELS] = {};
     UINT g_bloomWidth[BLOOM_LEVELS] = {}, g_bloomHeight[BLOOM_LEVELS] = {};
     unsigned long long g_finishedFrame = 0;     // the last frame the finish was drawn on
+    IDirect3DPixelShader9* g_mixShader = nullptr;
+    IDirect3DTexture9* g_mixed = nullptr;       // the scene with the level's filter dosed
+    IDirect3DSurface9* g_mixedSurface = nullptr;
+    constexpr int LOCAL_LEVELS = 4;             // the wide blur for local contrast: a half down to a 16th
+    IDirect3DTexture9* g_local[LOCAL_LEVELS] = {};
+    IDirect3DSurface9* g_localSurface[LOCAL_LEVELS] = {};
+    UINT g_localWidth[LOCAL_LEVELS] = {}, g_localHeight[LOCAL_LEVELS] = {};
     IDirect3DTexture9* g_before = nullptr;      // the scene as the engine's filter received it
     IDirect3DSurface9* g_beforeSurface = nullptr;
     unsigned long long g_beforeFrame = 0;       // the frame g_before was kept on
@@ -423,6 +471,12 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
     IDirect3DDevice9* g_device = nullptr;
     bool g_failed = false;
     unsigned long long g_lastFrame = 0, g_appliedFrame = 0, g_occludedFrame = 0;
+    // The occlusion is drawn at half the width and height (a quarter of the pixels) when asked, or
+    // on its own when the card spends too long on our first passes (g_aoAutoHalf, until the
+    // resolution changes): the blur that follows hides the difference.
+    bool g_aoHalf = false, g_aoAutoHalf = false;
+    UINT g_aoWidth = 0, g_aoHeight = 0;
+    constexpr double AO_AUTO_HALF_MS = 1.5;  // our first passes' mean cost beyond which "automatic" halves
 
     template <typename T> void Free(T*& p)
     {
@@ -469,11 +523,13 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
         return shader;
     }
 
-    bool Target(IDirect3DDevice9* device, D3DFORMAT format, IDirect3DTexture9*& texture, IDirect3DSurface9*& surface)
+    bool Target(IDirect3DDevice9* device, D3DFORMAT format, IDirect3DTexture9*& texture, IDirect3DSurface9*& surface,
+                UINT width = 0, UINT height = 0)
     {
         if (texture)
             return true;
-        if (FAILED(device->CreateTexture(g_width, g_height, 1, D3DUSAGE_RENDERTARGET, format, D3DPOOL_DEFAULT,
+        if (FAILED(device->CreateTexture(width ? width : g_width, width ? height : g_height, 1, D3DUSAGE_RENDERTARGET,
+                                         format, D3DPOOL_DEFAULT,
                                          &texture, nullptr)) ||
             FAILED(texture->GetSurfaceLevel(0, &surface)))
         {
@@ -502,6 +558,13 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
         Free(g_beforeSurface);
         Free(g_before);
         g_beforeFrame = 0;
+        Free(g_mixedSurface);
+        Free(g_mixed);
+        for (int i = 0; i < LOCAL_LEVELS; ++i)
+        {
+            Free(g_localSurface[i]);
+            Free(g_local[i]);
+        }
     }
 
     bool Prepare(IDirect3DDevice9* device, const D3DSURFACE_DESC& desc)
@@ -519,6 +582,14 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
             g_bloomDownShader = g_bloomUpShader = g_finishShader = nullptr;
             g_before = nullptr;
             g_beforeSurface = nullptr;
+            g_mixShader = nullptr;
+            g_mixed = nullptr;
+            g_mixedSurface = nullptr;
+            for (int i = 0; i < LOCAL_LEVELS; ++i)
+            {
+                g_local[i] = nullptr;
+                g_localSurface[i] = nullptr;
+            }
             for (int i = 0; i < BLOOM_LEVELS; ++i)
             {
                 g_bloom[i] = nullptr;
@@ -538,14 +609,16 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
             g_bloomDownShader = PixelShader(device, BLOOM_DOWN_SHADER, "Glow (down)");
             g_bloomUpShader = PixelShader(device, BLOOM_UP_SHADER, "Glow (up)");
             g_finishShader = PixelShader(device, FINISH_SHADER, "Sharpening");
+            g_mixShader = PixelShader(device, MIX_SHADER, "Level filter");
             if (ID3DBlob* vs = Compile(VERTEX_SHADER, "vs_3_0", "Quad"))
             {
                 device->CreateVertexShader(static_cast<const DWORD*>(vs->GetBufferPointer()), &g_vertex);
                 vs->Release();
             }
             if (!g_aoShader || !g_blurShader || !g_finalShader || !g_dofShader || !g_bloomDownShader ||
-                !g_bloomUpShader || !g_finishShader || !g_vertex)
+                !g_bloomUpShader || !g_finishShader || !g_mixShader || !g_vertex)
             {
+                Free(g_mixShader);
                 Free(g_bloomDownShader);
                 Free(g_bloomUpShader);
                 Free(g_finishShader);
@@ -562,13 +635,27 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
         if (!g_state && FAILED(device->CreateStateBlock(D3DSBT_ALL, &g_state)))
             return false;
         if (g_width != desc.Width || g_height != desc.Height || g_format != desc.Format)
+        {
             FreeTargets();
+            g_aoAutoHalf = false; // measured again at the new size
+        }
         g_width = desc.Width;
         g_height = desc.Height;
         g_format = desc.Format;
+        const int resolution = Config::Get().aoResolution;
+        const bool half = resolution == 2 || (resolution == 0 && g_aoAutoHalf);
+        if (half != g_aoHalf)
+            for (int i = 0; i < 2; ++i)
+            {
+                Free(g_aoSurface[i]);
+                Free(g_ao[i]);
+            }
+        g_aoHalf = half;
+        g_aoWidth = half ? (g_width + 1) / 2 : g_width;
+        g_aoHeight = half ? (g_height + 1) / 2 : g_height;
         return Target(device, desc.Format, g_copy, g_copySurface) &&
-               Target(device, D3DFMT_A8R8G8B8, g_ao[0], g_aoSurface[0]) &&
-               Target(device, D3DFMT_A8R8G8B8, g_ao[1], g_aoSurface[1]);
+               Target(device, D3DFMT_A8R8G8B8, g_ao[0], g_aoSurface[0], g_aoWidth, g_aoHeight) &&
+               Target(device, D3DFMT_A8R8G8B8, g_ao[1], g_aoSurface[1], g_aoWidth, g_aoHeight);
     }
 
     void Sampler(IDirect3DDevice9* device, const Fxaa::Originals& o, DWORD stage, IDirect3DBaseTexture9* texture)
@@ -610,6 +697,143 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
         device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(Vertex));
     }
 
+    // --- What the passes cost on the graphics card ----------------------------------------
+    // Four marks a frame (D3D9 timestamp queries): before our first passes, after them (FXAA and
+    // Instinct included), at the start of the finish and at its end; between the second and the
+    // third runs the engine's own filter. Read four frames later without waiting, averaged over
+    // 600 frames and logged (at most every 30 s).
+    struct GpuFrame
+    {
+        IDirect3DQuery9* disjoint = nullptr;
+        IDirect3DQuery9* frequency = nullptr;
+        IDirect3DQuery9* mark[4] = {};
+        unsigned mask = 0;
+        bool open = false;
+    };
+    GpuFrame g_gpu[4];
+    unsigned long long g_gpuFrame = ~0ull;
+    double g_gpuSum[3] = {};
+    int g_gpuCount = 0;
+    DWORD g_gpuLogged = 0;
+    bool g_gpuFailed = false;
+
+    void FreeTiming()
+    {
+        for (GpuFrame& f : g_gpu)
+        {
+            Free(f.disjoint);
+            Free(f.frequency);
+            for (auto& m : f.mark)
+                Free(m);
+            f.mask = 0;
+            f.open = false;
+        }
+        g_gpuFrame = ~0ull;
+    }
+
+    void Collect(GpuFrame& f)
+    {
+        if (f.mask != 0xF)
+            return;
+        BOOL disjoint = TRUE;
+        UINT64 frequency = 0, t[4] = {};
+        if (f.disjoint->GetData(&disjoint, sizeof(disjoint), 0) != S_OK || disjoint ||
+            f.frequency->GetData(&frequency, sizeof(frequency), 0) != S_OK || !frequency)
+            return;
+        for (int i = 0; i < 4; ++i)
+            if (f.mark[i]->GetData(&t[i], sizeof(t[i]), 0) != S_OK)
+                return;
+        for (int i = 0; i < 3; ++i)
+            g_gpuSum[i] += double(t[i + 1] - t[i]) * 1000.0 / double(frequency);
+        if (++g_gpuCount >= 600)
+        {
+            // "Automatic": a card that spends too long on our first passes gets the occlusion at half size.
+            const double first = g_gpuSum[0] / g_gpuCount;
+            if (!g_aoHalf && !g_aoAutoHalf && Config::Get().aoResolution == 0 &&
+                g_occludedFrame + 5 >= g_lastFrame && first > AO_AUTO_HALF_MS)
+            {
+                g_aoAutoHalf = true;
+                Log::Write("Post: %.2f ms for our first passes at %ux%u: the occlusion is drawn at half size from now on",
+                           first, g_width, g_height);
+            }
+            if (!g_gpuLogged || GetTickCount() - g_gpuLogged > 30000)
+            {
+                g_gpuLogged = GetTickCount();
+                Log::Write("Post: on the graphics card, %.2f ms for occlusion, grading and smoothing, %.2f ms for "
+                           "the engine's filter, %.2f ms for Requiem's finish (%ux%u, mean of %d frames)",
+                           g_gpuSum[0] / g_gpuCount, g_gpuSum[1] / g_gpuCount, g_gpuSum[2] / g_gpuCount, g_width,
+                           g_height, g_gpuCount);
+            }
+            g_gpuSum[0] = g_gpuSum[1] = g_gpuSum[2] = 0.0;
+            g_gpuCount = 0;
+        }
+    }
+
+    void GpuMark(IDirect3DDevice9* device, int index)
+    {
+        if (g_gpuFailed || !device)
+            return;
+        const unsigned long long frame = Render::Get().frames;
+        if (frame != g_gpuFrame)
+        {
+            if (g_gpuFrame != ~0ull)
+            {
+                GpuFrame& previous = g_gpu[g_gpuFrame % 4];
+                if (previous.open)
+                {
+                    previous.disjoint->Issue(D3DISSUE_END);
+                    previous.open = false;
+                }
+            }
+            g_gpuFrame = frame;
+            GpuFrame& f = g_gpu[frame % 4];
+            Collect(f);
+            if (!f.disjoint)
+            {
+                bool ok = SUCCEEDED(device->CreateQuery(D3DQUERYTYPE_TIMESTAMPDISJOINT, &f.disjoint)) &&
+                          SUCCEEDED(device->CreateQuery(D3DQUERYTYPE_TIMESTAMPFREQ, &f.frequency));
+                for (auto& m : f.mark)
+                    ok = ok && SUCCEEDED(device->CreateQuery(D3DQUERYTYPE_TIMESTAMP, &m));
+                if (!ok)
+                {
+                    FreeTiming();
+                    g_gpuFailed = true;
+                    Log::Write("Post: the graphics card does not time its work (no timestamp queries)");
+                    return;
+                }
+            }
+            f.mask = 0;
+            f.disjoint->Issue(D3DISSUE_BEGIN);
+            f.frequency->Issue(D3DISSUE_END);
+            f.open = true;
+        }
+        GpuFrame& f = g_gpu[frame % 4];
+        if (!(f.mask & (1u << index)))
+        {
+            f.mark[index]->Issue(D3DISSUE_END);
+            f.mask |= 1u << index;
+        }
+    }
+
+    bool Chain(IDirect3DDevice9* device, IDirect3DTexture9** textures, IDirect3DSurface9** surfaces, UINT* widths,
+               UINT* heights, int levels)
+    {
+        for (int i = 0; i < levels; ++i)
+        {
+            widths[i] = std::max(1u, g_width >> (i + 1));
+            heights[i] = std::max(1u, g_height >> (i + 1));
+            if (!textures[i] &&
+                (FAILED(device->CreateTexture(widths[i], heights[i], 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8,
+                                              D3DPOOL_DEFAULT, &textures[i], nullptr)) ||
+                 FAILED(textures[i]->GetSurfaceLevel(0, &surfaces[i]))))
+            {
+                Free(textures[i]);
+                return false;
+            }
+        }
+        return true;
+    }
+
     // Draws the passes into the scene; "depth" is null when only the colours are done.
     void Draw(IDirect3DDevice9* device, IDirect3DSurface9* scene, IDirect3DTexture9* depth, const Fxaa::Originals& o)
     {
@@ -629,6 +853,7 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
                        sx, sy, dz, dw, occlusion ? "occlusion and colours" : "colours only");
         }
 
+        GpuMark(device, 0);
         g_state->Capture();
         IDirect3DSurface9* target = nullptr;
         IDirect3DSurface9* depthSurface = nullptr;
@@ -672,27 +897,34 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
 
         if (occlusion)
         {
-            const float texel[4] = {1.f / g_width, 1.f / g_height, 0.f, 0.f};
+            const float texel[4] = {1.f / g_aoWidth, 1.f / g_aoHeight, 0.f, 0.f};
             const float r = AO_RADIUS;
-            const float ao[4] = {r, r * r, AO_INTENSITY / (r * r * r * r * r * r), AO_FADE};
+            // At half size the coarser samples and the filtered read lighten it a little.
+            const float intensity = AO_INTENSITY * (g_aoHalf ? 1.1f : 1.f);
+            const float ao[4] = {r, r * r, intensity / (r * r * r * r * r * r), AO_FADE};
             device->SetPixelShaderConstantF(1, texel, 1);
             device->SetPixelShaderConstantF(2, ao, 1);
-            Pass(device, g_aoSurface[0], g_aoShader);
+            Pass(device, g_aoSurface[0], g_aoShader, g_aoWidth, g_aoHeight);
 
-            const float alongX[4] = {1.f / g_width, 0.f, 0.f, 0.f};
+            const float alongX[4] = {1.f / g_aoWidth, 0.f, 0.f, 0.f};
             device->SetPixelShaderConstantF(1, alongX, 1);
             Sampler(device, o, 1, g_ao[0]);
-            Pass(device, g_aoSurface[1], g_blurShader);
+            Pass(device, g_aoSurface[1], g_blurShader, g_aoWidth, g_aoHeight);
         }
 
-        const float alongY[4] = {0.f, 1.f / g_height, 0.f, 0.f};
+        // The second half of the blur runs at full size in the final pass; a half-size occlusion
+        // is read filtered there, so that its pixels do not show as blocks.
+        const float alongY[4] = {0.f, 1.f / g_aoHeight, 0.f, 0.f};
         const float look[4] = {occlusion ? std::clamp(s.aoStrength, 0, 200) / 100.f : 0.f,
                                s.colourGrading ? std::clamp(s.gradingStrength, 0, 200) / 100.f : 0.f,
                                s.postTest == "ao" ? 1.f : s.postTest == "depth" ? 2.f : 0.f, 0.f};
         device->SetPixelShaderConstantF(1, alongY, 1);
         device->SetPixelShaderConstantF(2, look, 1);
         Sampler(device, o, 0, g_copy);
-        Sampler(device, o, 1, occlusion ? g_ao[1] : nullptr);
+        if (occlusion && g_aoHalf)
+            LinearSampler(device, o, 1, g_ao[1]);
+        else
+            Sampler(device, o, 1, occlusion ? g_ao[1] : nullptr);
         Pass(device, blur ? g_photoSurface[0] : scene, g_finalShader);
 
         if (blur)
@@ -719,25 +951,16 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
             g_occludedFrame = g_lastFrame;
     }
 
-    // The finish, after the engine's post filter: the glow, then sharpening.
+    // The finish, after the engine's post filter: the level's filter dosed, the glow and the wide
+    // blur for local contrast, then sharpening and tone in one pass.
     void Finish(IDirect3DDevice9* device, IDirect3DSurface9* scene, const Fxaa::Originals& o, float sharpness,
-                float glow, float kept)
+                float glow, float kept, float tone[4])
     {
-        if (glow > 0.f)
-            for (int i = 0; i < BLOOM_LEVELS; ++i)
-            {
-                g_bloomWidth[i] = std::max(1u, g_width >> (i + 1));
-                g_bloomHeight[i] = std::max(1u, g_height >> (i + 1));
-                if (!g_bloom[i] &&
-                    (FAILED(device->CreateTexture(g_bloomWidth[i], g_bloomHeight[i], 1, D3DUSAGE_RENDERTARGET,
-                                                  D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &g_bloom[i], nullptr)) ||
-                     FAILED(g_bloom[i]->GetSurfaceLevel(0, &g_bloomSurface[i]))))
-                {
-                    Free(g_bloom[i]);
-                    glow = 0.f;
-                    break;
-                }
-            }
+        GpuMark(device, 2);
+        if (glow > 0.f && !Chain(device, g_bloom, g_bloomSurface, g_bloomWidth, g_bloomHeight, BLOOM_LEVELS))
+            glow = 0.f;
+        if (tone[0] > 0.f && !Chain(device, g_local, g_localSurface, g_localWidth, g_localHeight, LOCAL_LEVELS))
+            tone[0] = 0.f;
 
         g_state->Capture();
         IDirect3DSurface9* target = nullptr;
@@ -760,6 +983,46 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
         for (DWORD stage = 1; stage < 4; ++stage)
             o.SetTexture(device, stage, nullptr);
 
+        // The level's filter dosed, once, into the picture every pass below reads.
+        IDirect3DTexture9* base = g_copy;
+        if (kept < 0.999f && g_before && Target(device, g_format, g_mixed, g_mixedSurface))
+        {
+            const float dose[4] = {kept, 0.f, 0.f, 0.f};
+            device->SetPixelShaderConstantF(9, dose, 1);
+            Sampler(device, o, 0, g_copy);
+            Sampler(device, o, 1, g_before);
+            Pass(device, g_mixedSurface, g_mixShader);
+            o.SetTexture(device, 1, nullptr);
+            base = g_mixed;
+        }
+
+        if (tone[0] > 0.f)
+        {
+            // The wide blur: halved down to a 16th, then each smaller copy laid at half weight on
+            // the one above, down to the quarter, which the last pass reads.
+            for (int i = 0; i < LOCAL_LEVELS; ++i)
+            {
+                const UINT sw = i ? g_localWidth[i - 1] : g_width, sh = i ? g_localHeight[i - 1] : g_height;
+                const float step[4] = {1.f / sw, 1.f / sh, 0.f, 1.f};
+                device->SetPixelShaderConstantF(8, step, 1);
+                LinearSampler(device, o, 0, i ? static_cast<IDirect3DBaseTexture9*>(g_local[i - 1]) : base);
+                Pass(device, g_localSurface[i], g_bloomDownShader, g_localWidth[i], g_localHeight[i]);
+            }
+            device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+            device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+            device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+            device->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+            for (int i = LOCAL_LEVELS - 2; i >= 1; --i)
+            {
+                o.SetTexture(device, 0, nullptr);
+                const float step[4] = {1.f / g_localWidth[i + 1], 1.f / g_localHeight[i + 1], 0.5f, 1.f};
+                device->SetPixelShaderConstantF(8, step, 1);
+                LinearSampler(device, o, 0, g_local[i + 1]);
+                Pass(device, g_localSurface[i], g_bloomUpShader, g_localWidth[i], g_localHeight[i]);
+            }
+            device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+        }
+
         if (glow > 0.f)
         {
             // Down: the bright part at half size, then halved again and again.
@@ -768,7 +1031,7 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
                 const UINT sw = i ? g_bloomWidth[i - 1] : g_width, sh = i ? g_bloomHeight[i - 1] : g_height;
                 const float step[4] = {0.5f / sw * 2.f, 0.5f / sh * 2.f, i ? 0.f : 1.f, 1.f};
                 device->SetPixelShaderConstantF(8, step, 1);
-                LinearSampler(device, o, 0, i ? static_cast<IDirect3DBaseTexture9*>(g_bloom[i - 1]) : g_copy);
+                LinearSampler(device, o, 0, i ? static_cast<IDirect3DBaseTexture9*>(g_bloom[i - 1]) : base);
                 Pass(device, g_bloomSurface[i], g_bloomDownShader, g_bloomWidth[i], g_bloomHeight[i]);
             }
             // Up: each smaller copy laid on the one above it, the wider rings a little fainter.
@@ -788,13 +1051,13 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
         }
 
         const float finish[4] = {1.f / g_width, 1.f / g_height, sharpness, glow * 0.35f};
-        const float dose[4] = {kept, 0.f, 0.f, 0.f};
         device->SetPixelShaderConstantF(8, finish, 1);
-        device->SetPixelShaderConstantF(9, dose, 1);
-        Sampler(device, o, 0, g_copy);
-        Sampler(device, o, 1, kept < 0.999f ? g_before : nullptr);
+        device->SetPixelShaderConstantF(10, tone, 1);
+        Sampler(device, o, 0, base);
+        LinearSampler(device, o, 2, tone[0] > 0.f ? g_local[1] : nullptr);
         LinearSampler(device, o, 3, glow > 0.f ? g_bloom[0] : nullptr);
         Pass(device, scene, g_finishShader);
+        GpuMark(device, 3);
 
         for (DWORD stage = 0; stage < 4; ++stage)
             o.SetTexture(device, stage, nullptr);
@@ -993,7 +1256,12 @@ void Post::AfterFilter()
     const float wanted = g_gameEffect ? 1.f : std::clamp(s.levelFilter, 0, 100) / 100.f;
     g_dose += std::clamp(wanted - g_dose, -dt * 2.f, dt * 2.f);
     const float kept = g_beforeFrame == frame ? g_dose : 1.f;
-    if (g_failed || !device || frame == g_finishedFrame || (sharpness <= 0.f && glow <= 0.f && kept >= 0.999f) ||
+    float tone[4] = {s.tone ? std::clamp(s.clarity, 0, 100) / 100.f : 0.f,
+                     s.tone ? std::clamp(s.vibrance, 0, 100) / 100.f : 0.f,
+                     s.tone ? std::clamp(s.contrast, 0, 100) / 100.f : 0.f, 0.f};
+    const bool toned = tone[0] > 0.f || tone[1] > 0.f || tone[2] > 0.f;
+    if (g_failed || !device || frame == g_finishedFrame ||
+        (sharpness <= 0.f && glow <= 0.f && kept >= 0.999f && !toned) ||
         s.postTest == "ao" || s.postTest == "depth")
         return;
     g_finishedFrame = frame;
@@ -1018,7 +1286,7 @@ void Post::AfterFilter()
             logged = true;
             Log::Write("Post: sharpening and glow after the engine's post filter (%ux%u)", desc.Width, desc.Height);
         }
-        Finish(device, scene, o, shown, glow, kept);
+        Finish(device, scene, o, shown, glow, kept, tone);
     }
     Free(scene);
 }
@@ -1028,6 +1296,8 @@ void Post::AfterCopies(IDirect3DDevice9* device, IDirect3DSurface9* source, unsi
 {
     // The first copy inside the engine's filter is its own copy of the scene (BeginPostFilter):
     // the scene as the filter receives it, our occlusion, grading and smoothing done.
+    if (g_inEngineFilter && Player::InMission())
+        GpuMark(device, 1);
     if (!g_inEngineFilter || frame == g_beforeFrame || !source || g_failed || g_width == 0 ||
         Config::Get().levelFilter >= 100 || !Player::InMission())
         return;
@@ -1042,6 +1312,7 @@ void Post::AfterCopies(IDirect3DDevice9* device, IDirect3DSurface9* source, unsi
 
 void Post::BeforeReset()
 {
+    FreeTiming();
     FreeTargets();
     Free(g_state);
     for (Depth& d : g_depths)
@@ -1052,6 +1323,11 @@ void Post::BeforeReset()
 bool Post::DepthReadable()
 {
     return !g_depths.empty();
+}
+
+bool Post::OcclusionHalf()
+{
+    return g_aoHalf;
 }
 
 bool Post::Occluding()

@@ -12,10 +12,11 @@ param(
     [switch]$Menu,
     [switch]$Close,        # after the screenshot, asks the game to quit (WM_CLOSE, no key) and checks it exits cleanly
     [string]$Resolution,   # "3440x1440": replaces Resolution in HitmanBloodMoney.ini
-    [string]$Keys,         # "8:DOWN 0.4:SPACE 1:CLICK@290,290 1:MOVE@300,0 …": seconds to wait, then a key, a click or a relative mouse move
+    [string]$Keys,         # "8:DOWN 0.4:SPACE 1:CLICK@290,290 1:MOVE@300,0 1:RDOWN 1:RUP 1:WHEELUP …": seconds to wait, then a key, a click or a relative mouse move
                            # (coordinates in the game image); F12 takes the screenshot
     [string]$Scene,        # "M00\M00_main.gms": starts straight on this scene
     [string]$Set,          # "Display.ui_scale=2 Display.ui_probe=1": other requiem.ini values for the test
+    [switch]$Vanilla,      # the game without Requiem (nvCPL.dll set aside meanwhile); "F12" then grabs the screen
     [string]$Output = "$PSScriptRoot\..\tests",
     [string]$Game = "C:\Program Files (x86)\Steam\steamapps\common\Hitman Blood Money"
 )
@@ -50,6 +51,9 @@ public struct Point { public int X; public int Y; }
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ClientToScreen(System.IntPtr window, ref Point p);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
 [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, uint data, System.UIntPtr extra);
+[System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+public struct Rect { public int Left; public int Top; public int Right; public int Bottom; }
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool GetClientRect(System.IntPtr window, out Rect r);
 // Left click at (x, y) of the game window's client area.
 public static void Click(System.IntPtr window, int x, int y) {
     Point p; p.X = x; p.Y = y;
@@ -130,6 +134,11 @@ if ($Scene) { $text = $text -replace '(?m)^DefaultScene=.*$', "DefaultScene=$Sce
 # SteamAppId/SteamGameId do not satisfy it. Steam offers two launch options (Play,
 # Configuration): in the window it opens, choose "Play" and tick "Always use this option"
 # once and for all, otherwise the test waits in front of that window.
+# nvCPL.dll is what loads Requiem: set aside, the game starts as it was (Requiem.dll absent would ask why).
+$dll = Join-Path $Game 'nvCPL.dll'
+$dllAside = "$dll.vanilla"
+if ($Vanilla) { Move-Item -Force $dll $dllAside }
+$grabbed = $false
 $start = Get-Date
 Start-Process 'steam://rungameid/6860'
 try {
@@ -148,18 +157,38 @@ try {
             # The game window, as Requiem logged it ("CreateDevice: … window 071B0342").
             $line = if (Test-Path $log) { Select-String -Path $log -Pattern 'CreateDevice: .*window ([0-9A-F]+)' -Encoding UTF8 | Select-Object -Last 1 }
             $window = [IntPtr]::Zero
+            if ($Vanilla) { $line = $null; $window = (Get-Process HitmanBloodMoney -ErrorAction SilentlyContinue | Select-Object -First 1).MainWindowHandle; if ($window) { [Requiem.Input]::Front($window); Start-Sleep -Milliseconds 150 } }
             if ($line) {
                 $window = [IntPtr][Convert]::ToInt64($line.Matches[0].Groups[1].Value, 16)
                 [Requiem.Input]::Front($window)
                 Start-Sleep -Milliseconds 150
             }
-            if ($name -eq 'F12') {
+            if ($name -eq 'F12' -and $Vanilla) {
+                # No Requiem: the game window's client area, grabbed from the screen.
+                Add-Type -AssemblyName System.Drawing
+                $r = New-Object Requiem.Input+Rect
+                [void][Requiem.Input]::GetClientRect($window, [ref]$r)
+                $p = New-Object Requiem.Input+Point
+                [void][Requiem.Input]::ClientToScreen($window, [ref]$p)
+                $bmp = New-Object Drawing.Bitmap ($r.Right - $r.Left), ($r.Bottom - $r.Top)
+                $g = [Drawing.Graphics]::FromImage($bmp)
+                $g.CopyFromScreen($p.X, $p.Y, 0, 0, $bmp.Size)
+                $png = Join-Path $Output ('vanilla_' + (Get-Date -Format 'yyyyMMdd_HHmmss') + '.png')
+                $bmp.Save($png, [Drawing.Imaging.ImageFormat]::Png)
+                $g.Dispose(); $bmp.Dispose()
+                "Screenshot: $png"
+                $grabbed = $true
+            }
+            elseif ($name -eq 'F12') {
                 $event = $null
                 if ([Threading.EventWaitHandle]::TryOpenExisting('Local\RequiemScreenshot', [ref]$event)) { [void]$event.Set(); $event.Dispose() }
                 else { 'Screenshot event not found (Requiem not loaded?)' }
             }
             elseif ($name -match '^CLICK@(\d+),(\d+)$') { [Requiem.Input]::Click($window, [int]$Matches[1], [int]$Matches[2]) }
             elseif ($name -match '^MOVE@(-?\d+),(-?\d+)$') { [Requiem.Input]::Move([int]$Matches[1], [int]$Matches[2]) }
+            elseif ($name -eq 'RDOWN') { [Requiem.Input]::mouse_event(0x0008, 0, 0, 0, [UIntPtr]::Zero) }   # right button held (the inventory)…
+            elseif ($name -eq 'RUP') { [Requiem.Input]::mouse_event(0x0010, 0, 0, 0, [UIntPtr]::Zero) }     # …and let go
+            elseif ($name -match '^WHEEL(UP|DOWN)$') { [Requiem.Input]::mouse_event(0x0800, 0, 0, [uint32]$(if ($Matches[1] -eq 'UP') { 120 } else { -120 -band 0xFFFFFFFF }), [UIntPtr]::Zero) }
             elseif ($name -match '^(\w+)\*([\d.]+)$') { [Requiem.Input]::Hold([byte]$codes[$Matches[1].ToUpper()], [int]([double]$Matches[2] * 1000)) }
             else { [Requiem.Input]::Key([byte]$codes[$name.ToUpper()]) }
         }
@@ -169,6 +198,7 @@ try {
         $running = @(Get-Process HitmanBloodMoney -ErrorAction SilentlyContinue)
         if ($running.Count) { $seen = $true }
         elseif ($seen -and ((Get-Date) - $start).TotalSeconds -gt 15) { 'The game stopped by itself.'; break }
+        if ($grabbed) { break }
         if ((Test-Path $log) -and (Get-Item $log).LastWriteTime -gt $start -and
             (Select-String -Path $log -Pattern 'Screenshot \d' -Quiet)) { Start-Sleep -Milliseconds 500; break }
     }
@@ -183,6 +213,7 @@ try {
     Get-Process HitmanBloodMoney -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Sleep -Milliseconds 300
     [IO.File]::WriteAllBytes($gameIni, $gameIniBefore)
+    if ($Vanilla -and (Test-Path $dllAside)) { Move-Item -Force $dllAside $dll }
     if ($iniBefore) { [IO.File]::WriteAllBytes($ini, $iniBefore) } else { [Requiem.Ini]::WritePrivateProfileString('Screenshot', 'auto_frame', '0', $ini) | Out-Null }
 }
 

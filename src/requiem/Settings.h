@@ -27,6 +27,7 @@ struct Settings
     bool antialiasing = true;      // FXAA on the scene, before the game's interface is drawn
     bool ambientOcclusion = true;  // SSAO on the scene: corners and contacts darkened (Post)
     int aoStrength = 100;          // its strength, percent (0..200)
+    int aoResolution = 0;          // 0 automatic (half size on a slow card), 1 full, 2 half
     bool colourGrading = true;     // softer light and colours on the scene (Post)
     int gradingStrength = 100;     // their strength, percent (0..200)
     bool sharpen = true;           // contrast adaptive sharpening, after the engine's own effects (Post)
@@ -35,6 +36,10 @@ struct Settings
     int bloomStrength = 50;        // percent (0..200)
     bool engineBlur = true;        // the levels' own blur of the distance (the engine's post filter)
     int levelFilter = 50;          // how much of each level's colour filter is kept, percent (0..100)
+    bool tone = true;              // local contrast, contrast curve and vibrance, at the very end (Post)
+    int clarity = 40;              // local contrast, percent (0..100)
+    int vibrance = 30;             // percent (0..100)
+    int contrast = 20;             // the S-curve, percent (0..100)
     std::string postTest;          // automated tests only: "ao" shows the occlusion alone (never saved)
     int anisotropy = 16;           // anisotropic filtering level (0 or 1 = the game's own filtering)
 

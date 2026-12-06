@@ -97,6 +97,7 @@ void Config::Load(const std::wstring& folder)
     s.antialiasing = ReadInt(L"Graphics", L"antialiasing", s.antialiasing) != 0;
     s.ambientOcclusion = ReadInt(L"Graphics", L"ambient_occlusion", s.ambientOcclusion) != 0;
     s.aoStrength = ReadInt(L"Graphics", L"ao_strength_percent", s.aoStrength);
+    s.aoResolution = std::clamp(ReadInt(L"Graphics", L"ao_resolution", s.aoResolution), 0, 2);
     s.colourGrading = ReadInt(L"Graphics", L"colour_grading", s.colourGrading) != 0;
     s.gradingStrength = ReadInt(L"Graphics", L"grading_strength_percent", s.gradingStrength);
     s.sharpen = ReadInt(L"Graphics", L"sharpen", s.sharpen) != 0;
@@ -105,6 +106,10 @@ void Config::Load(const std::wstring& folder)
     s.bloomStrength = std::clamp(ReadInt(L"Graphics", L"bloom_strength_percent", s.bloomStrength), 0, 200);
     s.engineBlur = ReadInt(L"Graphics", L"engine_blur", s.engineBlur) != 0;
     s.levelFilter = std::clamp(ReadInt(L"Graphics", L"level_filter_percent", s.levelFilter), 0, 100);
+    s.tone = ReadInt(L"Graphics", L"tone", s.tone) != 0;
+    s.clarity = std::clamp(ReadInt(L"Graphics", L"clarity_percent", s.clarity), 0, 100);
+    s.vibrance = std::clamp(ReadInt(L"Graphics", L"vibrance_percent", s.vibrance), 0, 100);
+    s.contrast = std::clamp(ReadInt(L"Graphics", L"contrast_percent", s.contrast), 0, 100);
     s.postTest = ReadText(L"Graphics", L"test_post", s.postTest);
     s.shadowResolution = ReadInt(L"Graphics", L"shadow_resolution", s.shadowResolution);
     s.detailDistance = ReadInt(L"Graphics", L"detail_distance_percent", int(s.detailDistance * 100.f)) / 100.f;
@@ -199,6 +204,7 @@ void Config::Save()
     WriteValue(L"Graphics", L"antialiasing", s.antialiasing ? L"1" : L"0");
     WriteValue(L"Graphics", L"ambient_occlusion", s.ambientOcclusion ? L"1" : L"0");
     WriteValue(L"Graphics", L"ao_strength_percent", std::to_wstring(s.aoStrength));
+    WriteValue(L"Graphics", L"ao_resolution", std::to_wstring(s.aoResolution));
     WriteValue(L"Graphics", L"colour_grading", s.colourGrading ? L"1" : L"0");
     WriteValue(L"Graphics", L"grading_strength_percent", std::to_wstring(s.gradingStrength));
     WriteValue(L"Graphics", L"sharpen", s.sharpen ? L"1" : L"0");
@@ -207,6 +213,10 @@ void Config::Save()
     WriteValue(L"Graphics", L"bloom_strength_percent", std::to_wstring(s.bloomStrength));
     WriteValue(L"Graphics", L"engine_blur", s.engineBlur ? L"1" : L"0");
     WriteValue(L"Graphics", L"level_filter_percent", std::to_wstring(s.levelFilter));
+    WriteValue(L"Graphics", L"tone", s.tone ? L"1" : L"0");
+    WriteValue(L"Graphics", L"clarity_percent", std::to_wstring(s.clarity));
+    WriteValue(L"Graphics", L"vibrance_percent", std::to_wstring(s.vibrance));
+    WriteValue(L"Graphics", L"contrast_percent", std::to_wstring(s.contrast));
     WriteValue(L"Graphics", L"shadow_resolution", std::to_wstring(s.shadowResolution));
     WriteValue(L"Graphics", L"detail_distance_percent", std::to_wstring(int(s.detailDistance * 100.f + 0.5f)));
     WriteValue(L"Textures", L"replace", s.replaceTextures ? L"1" : L"0");

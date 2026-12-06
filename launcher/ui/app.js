@@ -637,6 +637,7 @@ const SCHEMA = [
     ['Graphics.ambient_occlusion', 'toggle', 'ssao', '1'],
     ['Graphics.colour_grading', 'toggle', 'grading', '1'],
     ['Graphics.level_filter_percent', 'range', 'levelfilter', '50', [0, 100, 10, '%']],
+    ['Graphics.tone', 'toggle', 'tone', '1'],
     ['Graphics.bloom', 'toggle', 'bloom', '1'],
     ['Graphics.sharpen', 'toggle', 'sharpen', '1'],
     ['Graphics.engine_blur', 'toggle', 'engineblur', '1'],

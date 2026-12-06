@@ -27,7 +27,7 @@ namespace Requiem.Launcher
         private static readonly HashSet<string> SETTINGS = new HashSet<string>
         {
             "Display.borderless", "Display.hor_plus", "Display.ui_scale",
-            "Graphics.anisotropy", "Graphics.antialiasing", "Graphics.ambient_occlusion", "Graphics.colour_grading", "Graphics.bloom", "Graphics.sharpen", "Graphics.engine_blur", "Graphics.level_filter_percent", "Graphics.shadow_resolution",
+            "Graphics.anisotropy", "Graphics.antialiasing", "Graphics.ambient_occlusion", "Graphics.colour_grading", "Graphics.bloom", "Graphics.sharpen", "Graphics.engine_blur", "Graphics.level_filter_percent", "Graphics.tone", "Graphics.shadow_resolution",
             "Graphics.detail_distance_percent",
             "Textures.replace", "Textures.dump", "Textures.video_budget_mb",
             "Videos.skip",

@@ -493,7 +493,7 @@ namespace
         Row("Antialiasing", "%s", !Config::Get().antialiasing ? "Off" : Fxaa::Active() ? "FXAA" : "FXAA (in missions)");
         Row("Ambient occlusion", "%s", !Config::Get().ambientOcclusion ? "Off"
                                        : !Post::DepthReadable()         ? "Unavailable (depth not readable)"
-                                       : Post::Occluding()              ? "SSAO"
+                                       : Post::Occluding()              ? (Post::OcclusionHalf() ? "SSAO (half size)" : "SSAO")
                                                                         : "SSAO (in missions)");
         if (Config::Get().horPlus && Display::HorPlusFactor() > 1.001f)
             Row("Field of view", "Hor+ (× %.2f wider)", Display::HorPlusFactor());
@@ -648,6 +648,15 @@ namespace
             RowLabel("Strength");
             ImGui::SetNextItemWidth(Em() * 12.f);
             ImGui::SliderInt("##aoStrength", &settings.aoStrength, 0, 200, "%d %%");
+            RowLabel("Resolution");
+            ImGui::SetNextItemWidth(Em() * 12.f);
+            const char* sizes[] = {"Automatic", "Full", "Half"};
+            ImGui::Combo("##aoResolution", &settings.aoResolution, sizes, 3);
+            if (settings.aoResolution == 0 && Post::OcclusionHalf())
+            {
+                ImGui::SameLine();
+                ImGui::TextDisabled("half chosen for this card");
+            }
         }
         Note("Darkens where surfaces meet - corners, the foot of a wall, under furniture, the folds of "
              "clothes - as the light of a room does, which the 2006 engine never did.");
@@ -665,6 +674,21 @@ namespace
         ImGui::SliderInt("##levelFilter", &settings.levelFilter, 0, 100, "%d %%");
         Note("Each level lays its own tint over the picture, which darkens and dulls it. Lower, the colours "
              "come back; at 100 %, the game as it was. Effects of the game (a blow, a drug) keep all of it.");
+        ImGui::Checkbox("Livelier picture", &settings.tone);
+        if (settings.tone)
+        {
+            RowLabel("Clarity");
+            ImGui::SetNextItemWidth(Em() * 12.f);
+            ImGui::SliderInt("##clarity", &settings.clarity, 0, 100, "%d %%");
+            RowLabel("Vibrance");
+            ImGui::SetNextItemWidth(Em() * 12.f);
+            ImGui::SliderInt("##vibrance", &settings.vibrance, 0, 100, "%d %%");
+            RowLabel("Contrast");
+            ImGui::SetNextItemWidth(Em() * 12.f);
+            ImGui::SliderInt("##contrast", &settings.contrast, 0, 100, "%d %%");
+        }
+        Note("Clarity gives relief to stone, cloth and faces; vibrance brings colour back to dull tones and "
+             "spares the skin; contrast deepens the shadows a little and lifts the lights.");
         ImGui::Checkbox("Glow around light", &settings.bloom);
         if (settings.bloom)
         {

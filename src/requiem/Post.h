@@ -45,4 +45,5 @@ namespace Post
     bool DepthReadable(); // the scene's depth buffer was made readable
     bool Active();        // applied during the last frames
     bool Occluding();     // with ambient occlusion, during the last frames
+    bool OcclusionHalf(); // the occlusion is drawn at half size (asked, or chosen for a slow card)
 }
