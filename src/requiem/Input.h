@@ -31,6 +31,10 @@ namespace Input
     void SetLook(bool on);
     void TakeLook(float& dx, float& dy, float& wheel);
 
+    // Photo mode: the mouse moves Requiem's cursor over its panel, the menu closed (the game
+    // still receives nothing).
+    void SetPhotoCursor(bool on);
+
     // The mouse's own buttons (0 left, 1 right, 2 middle, 3 and 4 the side buttons) as
     // DirectInput last gave them: Windows does not see them while the game holds the mouse.
     bool MouseButton(int index);

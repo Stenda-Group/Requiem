@@ -52,6 +52,21 @@ struct Settings
     float freeCamSensitivity = 0.1f; // degrees per mouse count
     bool freeCamFreeze = false;    // the game stands still while the free camera flies (photo mode); P switches it
 
+    // [Photo] (photo mode: the free camera, the game frozen, a panel; the look is kept)
+    bool photoDof = false;         // depth of field
+    bool photoAutoFocus = true;    // the focus where the centre of the picture is, else at photoFocus
+    float photoFocus = 5.f;        // metres
+    float photoAperture = 0.5f;    // how much what is out of focus blurs, 0 to 1
+    int photoFilter = 0;           // 0 none, 1 black and white, 2 sepia, 3 red alone, 4 film, 5 cold
+    float photoExposure = 0.f;     // stops, -2 to 2
+    float photoContrast = 0.f;     // -1 to 1
+    float photoSaturation = 0.f;   // -1 to 1
+    float photoTemperature = 0.f;  // -1 (cold) to 1 (warm)
+    float photoVignette = 0.f;     // 0 to 1
+    float photoGrain = 0.f;        // 0 to 1
+    int photoBars = 0;             // cinema bars: 0 none, 1 2.39:1, 2 1.85:1, 3 square, 4 4:5
+    bool photoGrid = true;         // the rule-of-thirds grid on the panel's screen (never on the photo)
+
     // [Actors]
     bool actorLabels = false;      // every actor's name over his head, in the world
     float actorLabelRange = 40.f;  // metres
@@ -90,6 +105,7 @@ struct Settings
     int keyNoclip = 0x67;          // 7
     int keyHideHud = 0x68;         // 8
     int keyFreeCam = 0x69;         // 9
+    int keyPhoto = 0x60;           // 0: photo mode
     int keyInstinct = 0x06;        // mouse button 5 (VK_XBUTTON2), the upper side button, held
 
     // [Videos]

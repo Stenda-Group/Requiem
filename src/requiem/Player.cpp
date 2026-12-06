@@ -1,4 +1,5 @@
 #include "Player.h"
+#include "Photo.h"
 #include "Actors.h"
 #include "FreeCam.h"
 #include "Game.h"
@@ -636,7 +637,7 @@ void Player::Frame()
     // Photo mode: the game almost stopped while the free camera flies (the camera keeps its
     // own clock). The time multiplier is applied once by the engine, so only on a change.
     static bool frozen = false;
-    const bool freeze = s.freeCam && s.freeCamFreeze && InMission();
+    const bool freeze = s.freeCam && (Photo::Active() ? Photo::Frozen() : s.freeCamFreeze) && InMission();
     if (freeze != frozen)
     {
         frozen = freeze;

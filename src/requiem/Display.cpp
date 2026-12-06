@@ -1,4 +1,5 @@
 #include "Display.h"
+#include "Photo.h"
 #include "Game.h"
 #include "Log.h"
 #include "Pattern.h"
@@ -130,13 +131,15 @@ namespace
         const auto& state = Render::Get();
         if (viewport[2] - viewport[0] != state.width || viewport[3] - viewport[1] != state.height)
             return;
-        if (!Config::Get().horPlus || Display::HorPlusFactor() <= 1.001f)
+        // Hor+ widens the sides; photo mode's zoom narrows or widens the whole view.
+        const float k = Config::Get().horPlus ? Display::HorPlusFactor() : 1.f;
+        const float zoom = Photo::Zoom();
+        if (k <= 1.001f && std::fabs(zoom - 1.f) < 1e-4f)
         {
             if (!firstPerson)
                 g_projection[0] = m[0], g_projection[1] = m[5], g_depthTerms[0] = m[10], g_depthTerms[1] = m[14];
             return;
         }
-        const float k = Display::HorPlusFactor();
 
         // The camera of the UI windows ("Welcome to the training mission"…) also goes
         // through here: exactly 45° and a far plane at 3,000, while the game's cameras see
@@ -148,15 +151,15 @@ namespace
             return;
 
         static bool logged = false;
-        if (!logged)
+        if (!logged && k > 1.001f)
         {
             logged = true;
             Log::Write("Hor+: factor %.3f, angle %.1f° -> %.1f° (horizontal), %.1f° -> %.1f° (vertical)", k,
                        2.f * std::atan(1.f / m[0]) * 57.29578f, 2.f * std::atan(k / m[0]) * 57.29578f,
                        2.f * std::atan(1.f / m[5]) * 57.29578f, 2.f * std::atan(k / m[5]) * 57.29578f);
         }
-        m[0] /= k; // 1 / tan(horizontal angle / 2)
-        m[5] /= k; // 1 / tan(vertical angle / 2)
+        m[0] *= zoom / k; // 1 / tan(horizontal angle / 2)
+        m[5] *= zoom / k; // 1 / tan(vertical angle / 2)
         if (!firstPerson)
             g_projection[0] = m[0], g_projection[1] = m[5], g_depthTerms[0] = m[10], g_depthTerms[1] = m[14];
     }
@@ -180,8 +183,9 @@ namespace
     void __fastcall h_ClipPlanes(void* view, void* edx, uint8_t* space)
     {
         g_lastSpace = space;
-        const float k = Display::HorPlusFactor();
-        if (!space || !Config::Get().horPlus || k <= 1.001f || space[SPACE_ORTHOGONAL])
+        // As wide as the picture: Hor+, and photo mode's zoom when it widens the view.
+        const float k = (Config::Get().horPlus ? Display::HorPlusFactor() : 1.f) * (std::max)(1.f, 1.f / Photo::Zoom());
+        if (!space || k <= 1.001f || space[SPACE_ORTHOGONAL])
             return o_ClipPlanes(view, edx, space);
         auto* planes = reinterpret_cast<float*>(space + SPACE_PLANES);
         const uint32_t count = (std::min)(*reinterpret_cast<const uint32_t*>(space + SPACE_PLANE_COUNT), 12u);

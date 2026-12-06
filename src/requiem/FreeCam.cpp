@@ -3,6 +3,7 @@
 #include "Log.h"
 #include "Overlay.h"
 #include "Pattern.h"
+#include "Photo.h"
 #include "Player.h"
 #include "Settings.h"
 
@@ -191,12 +192,27 @@ namespace
             const float step = s.freeCamSensitivity * DEGREES;
             g_flight.yaw += dx * step;
             g_flight.pitch = std::clamp(g_flight.pitch - dy * step, -PITCH_LIMIT, PITCH_LIMIT);
-            if (wheel != 0.f)
+            if (wheel != 0.f && Photo::Active())
+                Photo::ZoomBy(wheel);
+            else if (wheel != 0.f)
                 s.freeCamSpeed = std::clamp(s.freeCamSpeed * std::pow(1.25f, wheel), 25.f, 20000.f);
         }
 
         float m[9];
         Matrix(g_flight.yaw, g_flight.pitch, m);
+        float level[9];
+        std::memcpy(level, m, sizeof(level)); // moves stay level when the picture is tilted
+        if (const float roll = Photo::Roll(); roll != 0.f)
+        {
+            // Up and right turned around the line of sight.
+            const float c = std::cos(roll), sn = std::sin(roll);
+            for (int i = 0; i < 3; ++i)
+            {
+                const float up = level[3 + i], right = level[6 + i];
+                m[3 + i] = up * c + right * sn;
+                m[6 + i] = right * c - up * sn;
+            }
+        }
         if (steer)
         {
             float speed = s.freeCamSpeed * dt;
@@ -208,7 +224,7 @@ namespace
             const float r = (KeyDown('D') ? 1.f : 0.f) - (KeyDown('A') || KeyDown('Q') ? 1.f : 0.f);
             const float u = (KeyDown(VK_SPACE) ? 1.f : 0.f) - (KeyDown('C') || KeyDown(VK_CONTROL) ? 1.f : 0.f);
             for (int i = 0; i < 3; ++i)
-                g_flight.pos[i] += (m[i] * f + m[6 + i] * r) * speed;
+                g_flight.pos[i] += (level[i] * f + level[6 + i] * r) * speed;
             g_flight.pos[1] += u * speed;
         }
         reinterpret_cast<FnSetRootTM>((*reinterpret_cast<void***>(geom))[VT_SET_ROOT_TM / 4])(geom, m,
@@ -383,9 +399,13 @@ void FreeCam::Frame()
                       process == GetCurrentProcessId() && (GetAsyncKeyState('P') & 0x8000) != 0;
     if (down && !wasDown)
     {
-        s.freeCamFreeze = !s.freeCamFreeze;
-        Overlay::Notify(s.freeCamFreeze ? "Game frozen" : "Game running");
-        Log::Write("Free camera: game %s", s.freeCamFreeze ? "frozen" : "running");
+        bool frozen;
+        if (Photo::Active())
+            Photo::SetFrozen(frozen = !Photo::Frozen());
+        else
+            frozen = s.freeCamFreeze = !s.freeCamFreeze;
+        Overlay::Notify(frozen ? "Game frozen" : "Game running");
+        Log::Write("Free camera: game %s", frozen ? "frozen" : "running");
     }
     wasDown = down;
 

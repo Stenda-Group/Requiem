@@ -12,7 +12,8 @@
 //
 //  - W/Z, S, A/Q, D: forward, back, left, right; Space / C: up, down;
 //  - Shift: four times faster, Alt: four times slower; mouse wheel: speed;
-//  - P freezes the game or lets it go on (photo mode, with "Hide the HUD");
+//  - P freezes the game or lets it go on (in photo mode, its own freeze: see Photo.h);
+//    in photo mode the wheel zooms instead;
 //  - the teleport key puts 47 where the camera is.
 #pragma once
 

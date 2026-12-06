@@ -5,6 +5,7 @@
 #include "Settings.h"
 
 #include <windows.h>
+#include <wincodec.h>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -12,7 +13,65 @@
 namespace
 {
     bool g_requested = false;
+    bool g_photo = false; // the request is photo mode's
     bool g_autoDone = false;
+    std::wstring g_lastPhoto;
+
+    std::wstring PhotoName()
+    {
+        const std::wstring folder = Screenshot::PhotoFolder();
+        CreateDirectoryW(folder.c_str(), nullptr);
+        SYSTEMTIME t;
+        GetLocalTime(&t);
+        wchar_t name[64];
+        swprintf_s(name, L"\\photo_%04d%02d%02d_%02d%02d%02d_%03d.png", t.wYear, t.wMonth, t.wDay, t.wHour,
+                   t.wMinute, t.wSecond, t.wMilliseconds);
+        return folder + name;
+    }
+
+    // A PNG through Windows' own codecs (WIC), 24 bits.
+    bool WritePng(const std::wstring& path, const D3DLOCKED_RECT& locked, UINT width, UINT height)
+    {
+        const HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        IWICImagingFactory* factory = nullptr;
+        IWICStream* stream = nullptr;
+        IWICBitmapEncoder* encoder = nullptr;
+        IWICBitmapFrameEncode* frame = nullptr;
+        bool ok = SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                             IID_PPV_ARGS(&factory))) &&
+                  SUCCEEDED(factory->CreateStream(&stream)) &&
+                  SUCCEEDED(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE)) &&
+                  SUCCEEDED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) &&
+                  SUCCEEDED(encoder->Initialize(stream, WICBitmapEncoderNoCache)) &&
+                  SUCCEEDED(encoder->CreateNewFrame(&frame, nullptr)) && SUCCEEDED(frame->Initialize(nullptr)) &&
+                  SUCCEEDED(frame->SetSize(width, height));
+        WICPixelFormatGUID format = GUID_WICPixelFormat24bppBGR;
+        ok = ok && SUCCEEDED(frame->SetPixelFormat(&format)) && IsEqualGUID(format, GUID_WICPixelFormat24bppBGR);
+        if (ok)
+        {
+            std::vector<uint8_t> rows(size_t(width) * 3 * height);
+            for (UINT y = 0; y < height; ++y)
+            {
+                const auto* source = static_cast<const uint8_t*>(locked.pBits) + size_t(y) * locked.Pitch;
+                uint8_t* row = rows.data() + size_t(y) * width * 3;
+                for (UINT x = 0; x < width; ++x)
+                {
+                    row[x * 3 + 0] = source[x * 4 + 0];
+                    row[x * 3 + 1] = source[x * 4 + 1];
+                    row[x * 3 + 2] = source[x * 4 + 2];
+                }
+            }
+            ok = SUCCEEDED(frame->WritePixels(height, width * 3, UINT(rows.size()), rows.data())) &&
+                 SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
+        }
+        if (frame) frame->Release();
+        if (encoder) encoder->Release();
+        if (stream) stream->Release();
+        if (factory) factory->Release();
+        if (SUCCEEDED(init))
+            CoUninitialize();
+        return ok;
+    }
 
     std::wstring FileName()
     {
@@ -97,10 +156,14 @@ namespace
             D3DLOCKED_RECT locked{};
             if (SUCCEEDED(memory->LockRect(&locked, nullptr, D3DLOCK_READONLY)))
             {
-                const std::wstring path = FileName();
-                const bool ok = WriteBmp(path, locked, desc.Width, desc.Height);
+                const std::wstring path = g_photo ? PhotoName() : FileName();
+                const bool ok = g_photo ? WritePng(path, locked, desc.Width, desc.Height)
+                                        : WriteBmp(path, locked, desc.Width, desc.Height);
                 memory->UnlockRect();
-                Log::Write("Screenshot %ux%u: %s", desc.Width, desc.Height, ok ? "saved" : "could not write the file");
+                if (ok && g_photo)
+                    g_lastPhoto = path;
+                Log::Write("%s %ux%u: %s", g_photo ? "Photo" : "Screenshot", desc.Width, desc.Height,
+                           ok ? "saved" : "could not write the file");
             }
         }
         else
@@ -117,6 +180,22 @@ void Screenshot::Request()
 {
     UiScale::Probe();
     g_requested = true;
+}
+
+void Screenshot::RequestPhoto()
+{
+    g_requested = true;
+    g_photo = true;
+}
+
+std::wstring Screenshot::PhotoFolder()
+{
+    return Game::RequiemFolder() + L"\\photos";
+}
+
+std::wstring Screenshot::LastPhoto()
+{
+    return g_lastPhoto;
 }
 
 void Screenshot::AfterFrame(IDirect3DDevice9* device, IDirect3DSurface9* backBuffer, unsigned long long frame)
@@ -136,4 +215,5 @@ void Screenshot::AfterFrame(IDirect3DDevice9* device, IDirect3DSurface9* backBuf
         return;
     g_requested = false;
     Take(device, backBuffer);
+    g_photo = false;
 }

@@ -2,6 +2,8 @@
 #include "Log.h"
 
 #include <windows.h>
+#include <algorithm>
+#include <utility>
 #include <string>
 
 namespace
@@ -61,6 +63,7 @@ namespace
         {L"Keys", L"noclip", "No clip", &Settings::keyNoclip},
         {L"Keys", L"hide_hud", "Hide the HUD", &Settings::keyHideHud},
         {L"Keys", L"free_camera", "Free camera", &Settings::keyFreeCam},
+        {L"Keys", L"photo", "Photo mode", &Settings::keyPhoto},
         {L"Keys", L"instinct", "Instinct (held)", &Settings::keyInstinct},
     };
 }
@@ -121,6 +124,19 @@ void Config::Load(const std::wstring& folder)
     s.displayTestSwitch = ReadText(L"Display", L"test_switch", s.displayTestSwitch);
     s.playerTestNoclip = ReadText(L"Player", L"test_noclip", s.playerTestNoclip);
     s.ratingTest = ReadText(L"Game", L"test_rating", s.ratingTest);
+    s.photoDof = ReadInt(L"Photo", L"depth_of_field", s.photoDof) != 0;
+    s.photoAutoFocus = ReadInt(L"Photo", L"auto_focus", s.photoAutoFocus) != 0;
+    s.photoFocus = std::clamp(ReadFloat(L"Photo", L"focus", s.photoFocus), 0.3f, 200.f);
+    s.photoAperture = std::clamp(ReadFloat(L"Photo", L"aperture", s.photoAperture), 0.f, 1.f);
+    s.photoFilter = std::clamp(ReadInt(L"Photo", L"filter", s.photoFilter), 0, 5);
+    s.photoExposure = std::clamp(ReadFloat(L"Photo", L"exposure", s.photoExposure), -2.f, 2.f);
+    s.photoContrast = std::clamp(ReadFloat(L"Photo", L"contrast", s.photoContrast), -1.f, 1.f);
+    s.photoSaturation = std::clamp(ReadFloat(L"Photo", L"saturation", s.photoSaturation), -1.f, 1.f);
+    s.photoTemperature = std::clamp(ReadFloat(L"Photo", L"temperature", s.photoTemperature), -1.f, 1.f);
+    s.photoVignette = std::clamp(ReadFloat(L"Photo", L"vignette", s.photoVignette), 0.f, 1.f);
+    s.photoGrain = std::clamp(ReadFloat(L"Photo", L"grain", s.photoGrain), 0.f, 1.f);
+    s.photoBars = std::clamp(ReadInt(L"Photo", L"bars", s.photoBars), 0, 4);
+    s.photoGrid = ReadInt(L"Photo", L"grid", s.photoGrid) != 0;
     s.actorLabels = ReadInt(L"Actors", L"labels", s.actorLabels) != 0;
     s.actorLabelRange = ReadFloat(L"Actors", L"label_range", s.actorLabelRange);
     s.instinct = ReadInt(L"Instinct", L"enabled", s.instinct) != 0;
@@ -205,6 +221,22 @@ void Config::Save()
     WriteValue(L"Gamepad", L"look_speed_percent", std::to_wstring(s.gamepadLookSpeed));
     WriteValue(L"Gamepad", L"invert_y", s.gamepadInvertY ? L"1" : L"0");
     WriteValue(L"Update", L"check", s.checkUpdates ? L"1" : L"0");
+    WriteValue(L"Photo", L"depth_of_field", s.photoDof ? L"1" : L"0");
+    WriteValue(L"Photo", L"auto_focus", s.photoAutoFocus ? L"1" : L"0");
+    WriteValue(L"Photo", L"filter", std::to_wstring(s.photoFilter));
+    WriteValue(L"Photo", L"bars", std::to_wstring(s.photoBars));
+    WriteValue(L"Photo", L"grid", s.photoGrid ? L"1" : L"0");
+    {
+        const std::pair<const wchar_t*, float> photo[] = {
+            {L"focus", s.photoFocus},           {L"aperture", s.photoAperture},     {L"exposure", s.photoExposure},
+            {L"contrast", s.photoContrast},     {L"saturation", s.photoSaturation}, {L"temperature", s.photoTemperature},
+            {L"vignette", s.photoVignette},     {L"grain", s.photoGrain}};
+        for (const auto& [key, value] : photo)
+        {
+            swprintf_s(number, L"%.2f", value);
+            WriteValue(L"Photo", key, number);
+        }
+    }
     WriteValue(L"Actors", L"labels", s.actorLabels ? L"1" : L"0");
     swprintf_s(number, L"%.0f", s.actorLabelRange);
     WriteValue(L"Actors", L"label_range", number);

@@ -1,6 +1,7 @@
 #include "Post.h"
 #include "Display.h"
 #include "Log.h"
+#include "Photo.h"
 #include "Player.h"
 #include "Settings.h"
 
@@ -108,6 +109,112 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
 }
 )";
 
+    // Photo mode's look: exposure, contrast, saturation, temperature and a filter, then the
+    // finish (vignette, grain), after the depth of field when there is one. The cinema bars are
+    // the overlay's: the engine still draws a few things after this pass.
+    //   c3: exposure (multiplier), contrast, saturation, temperature (-1 cold .. 1 warm).
+    //   c4: filter, vignette, grain, a seed for the grain.
+    //   c5: the screen's aspect, -, 1 to finish in this pass, 1 for photo mode.
+    const char* PHOTO = R"(
+float4 photo : register(c3);
+float4 photo2 : register(c4);
+float4 frame : register(c5);
+
+float3 Filter(float3 c, float f)
+{
+    float l = Luma(c);
+    if (f < 0.5) return c;
+    if (f < 1.5) return l.xxx;                                        // black and white
+    if (f < 2.5) return lerp(l.xxx, l * float3(1.12, 0.98, 0.78), 0.9); // sepia
+    if (f < 3.5)                                                      // red alone: blood, not skin
+    {
+        float chroma = (c.r - max(c.g, c.b)) / max(c.r, 0.001);
+        float red = smoothstep(0.5, 0.75, chroma) * smoothstep(0.06, 0.16, c.r);
+        return lerp(l.xxx, c, red);
+    }
+    if (f < 4.5)                                                      // film: cool shadows, warm lights, faded
+    {
+        float3 g = c * lerp(float3(0.92, 1.0, 1.07), float3(1.08, 1.0, 0.88), smoothstep(0.15, 0.8, l));
+        return 0.035 + g * 0.93;
+    }
+    return lerp(l.xxx, c, 0.55) * float3(0.9, 0.99, 1.12);           // cold
+}
+
+float3 Adjust(float3 c)
+{
+    c *= photo.x;
+    c = (c - 0.45) * photo.y + 0.45;
+    float l = Luma(c);
+    c = lerp(l.xxx, c, photo.z);
+    c *= float3(1 + 0.12 * photo.w, 1 + 0.02 * photo.w, 1 - 0.12 * photo.w);
+    return saturate(Filter(saturate(c), photo2.x));
+}
+
+float3 Finish(float3 c, float2 uv, float2 pixel)
+{
+    float2 d = (uv - 0.5) * float2(frame.x, 1) / sqrt(frame.x * frame.x + 1) * 2;
+    c *= 1 - photo2.y * smoothstep(0.25, 1.05, dot(d, d));
+    float n = frac(sin(dot(pixel + photo2.w, float2(12.9898, 78.233))) * 43758.5453) - 0.5;
+    c += n * photo2.z * 0.16 * (1.1 - Luma(c));
+    return saturate(c);
+}
+)";
+
+    // Depth of field (photo mode): each pixel gathers its neighbours along one axis, as far as its
+    // circle of confusion; a nearer neighbour counts only if it is blurred enough to reach it, so
+    // that a sharp foreground does not bleed into the blurred background.
+    //   c6: focus distance (0: the centre of the picture), largest radius in pixels.
+    //   c7: one texel along the axis; z = 1 on the second pass (which also finishes the picture).
+    const char* DOF_SHADER = R"(
+float4 dof : register(c6);
+float4 dofAxis : register(c7);
+sampler2D sceneMap : register(s0);
+
+float Focus()
+{
+    if (dof.x > 0) return dof.x;
+    float z = DistanceAt(float2(0.5, 0.5));
+    z = min(z, DistanceAt(float2(0.49, 0.5)));
+    z = min(z, DistanceAt(float2(0.51, 0.5)));
+    z = min(z, DistanceAt(float2(0.5, 0.49)));
+    z = min(z, DistanceAt(float2(0.5, 0.51)));
+    return z;
+}
+
+float CocAt(float z, float focus)
+{
+    return saturate(abs(z - focus) / max(z, 1) * 1.5) * dof.y;
+}
+
+float4 main(float2 uv : TEXCOORD0, float2 pixel : VPOS) : COLOR
+{
+    float focus = Focus();
+    float zc = DistanceAt(uv);
+    float cc = CocAt(zc, focus);
+    float3 total = tex2Dlod(sceneMap, float4(uv, 0, 0)).rgb;
+    float weight = 1;
+    if (cc > 0.5)
+    {
+        [unroll] for (int i = -8; i <= 8; ++i)
+        {
+            if (i != 0)
+            {
+                float o = i / 8.0 * cc;
+                float2 at = uv + dofAxis.xy * o;
+                float zs = DistanceAt(at);
+                float w = zs < zc - 5 ? saturate(CocAt(zs, focus) - abs(o) + 1) : 1;
+                total += tex2Dlod(sceneMap, float4(at, 0, 0)).rgb * w;
+                weight += w;
+            }
+        }
+    }
+    float3 c = total / weight;
+    if (dofAxis.z > 0.5)
+        c = Finish(c, uv, pixel);
+    return float4(c, 1);
+}
+)";
+
     // The second half of the blur, the occlusion laid on the scene, then the light and colours.
     //   c2: occlusion strength, grading strength, 1 to see the occlusion alone.
     const char* FINAL_SHADER = R"(
@@ -129,7 +236,7 @@ float3 Grade(float3 c)
     return saturate(g);
 }
 
-float4 main(float2 uv : TEXCOORD0) : COLOR
+float4 main(float2 uv : TEXCOORD0, float2 pixel : VPOS) : COLOR
 {
     float3 c = tex2Dlod(sceneMap, float4(uv, 0, 0)).rgb;
     float a = 1;
@@ -146,6 +253,10 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
     c *= lerp(a, 1, saturate(Luma(c)) * 0.35);
     if (look.y > 0)
         c = lerp(c, Grade(c), look.y);
+    if (frame.w > 0.5)
+        c = Adjust(c);
+    if (frame.z > 0.5)
+        c = Finish(c, uv, pixel);
     return float4(c, 1);
 }
 )";
@@ -190,6 +301,9 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
     IDirect3DPixelShader9* g_aoShader = nullptr;
     IDirect3DPixelShader9* g_blurShader = nullptr;
     IDirect3DPixelShader9* g_finalShader = nullptr;
+    IDirect3DPixelShader9* g_dofShader = nullptr;
+    IDirect3DTexture9* g_photo[2] = {}; // photo mode's depth of field: the graded scene, then blurred along x
+    IDirect3DSurface9* g_photoSurface[2] = {};
     IDirect3DVertexShader9* g_vertex = nullptr;
     IDirect3DStateBlock9* g_state = nullptr;
     IDirect3DDevice9* g_device = nullptr;
@@ -263,6 +377,8 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
         {
             Free(g_aoSurface[i]);
             Free(g_ao[i]);
+            Free(g_photoSurface[i]);
+            Free(g_photo[i]);
         }
     }
 
@@ -275,7 +391,9 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
             g_copySurface = nullptr;
             g_ao[0] = g_ao[1] = nullptr;
             g_aoSurface[0] = g_aoSurface[1] = nullptr;
-            g_aoShader = g_blurShader = g_finalShader = nullptr;
+            g_aoShader = g_blurShader = g_finalShader = g_dofShader = nullptr;
+            g_photo[0] = g_photo[1] = nullptr;
+            g_photoSurface[0] = g_photoSurface[1] = nullptr;
             g_vertex = nullptr;
             g_state = nullptr;
             g_device = device;
@@ -285,17 +403,19 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
             const std::string common = COMMON;
             g_aoShader = PixelShader(device, common + AO_SHADER, "Ambient occlusion");
             g_blurShader = PixelShader(device, common + BLUR + BLUR_SHADER, "Blur");
-            g_finalShader = PixelShader(device, common + BLUR + FINAL_SHADER, "Grading");
+            g_finalShader = PixelShader(device, common + BLUR + PHOTO + FINAL_SHADER, "Grading");
+            g_dofShader = PixelShader(device, common + PHOTO + DOF_SHADER, "Depth of field");
             if (ID3DBlob* vs = Compile(VERTEX_SHADER, "vs_3_0", "Quad"))
             {
                 device->CreateVertexShader(static_cast<const DWORD*>(vs->GetBufferPointer()), &g_vertex);
                 vs->Release();
             }
-            if (!g_aoShader || !g_blurShader || !g_finalShader || !g_vertex)
+            if (!g_aoShader || !g_blurShader || !g_finalShader || !g_dofShader || !g_vertex)
             {
                 Free(g_aoShader);
                 Free(g_blurShader);
                 Free(g_finalShader);
+                Free(g_dofShader);
                 Free(g_vertex);
                 g_failed = true;
                 return false;
@@ -345,6 +465,10 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
         float sx = 0.f, sy = 0.f, dz = 0.f, dw = 0.f;
         const bool projected = Display::Projection(sx, sy), terms = Display::DepthTerms(dz, dw);
         const bool occlusion = depth && s.ambientOcclusion && projected && terms;
+        const bool photo = Photo::Active();
+        const bool blur = photo && s.photoDof && s.photoAperture > 0.f && depth && projected && terms &&
+                          Target(device, g_format, g_photo[0], g_photoSurface[0]) &&
+                          Target(device, g_format, g_photo[1], g_photoSurface[1]);
         static int logged = -1; // what was logged last: 0 colours only, 1 with occlusion
         if (logged != int(occlusion))
         {
@@ -376,7 +500,23 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
         device->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
         device->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
         device->SetRenderState(D3DRS_FOGENABLE, FALSE);
-        Sampler(device, o, 2, occlusion ? depth : nullptr);
+        Sampler(device, o, 2, occlusion || blur ? depth : nullptr);
+
+        // Photo mode's look (c3 to c6).
+        {
+            const float photoLook[4] = {std::pow(2.f, s.photoExposure), 1.f + s.photoContrast * 0.6f,
+                                        1.f + s.photoSaturation, s.photoTemperature};
+            const float photoFinish[4] = {float(s.photoFilter), s.photoVignette, s.photoGrain,
+                                          float(GetTickCount() % 1000)};
+            const float framing[4] = {float(g_width) / float(g_height), 0.f,
+                                      photo && !blur ? 1.f : 0.f, photo ? 1.f : 0.f};
+            const float dof[4] = {s.photoAutoFocus ? 0.f : s.photoFocus * 100.f,
+                                  s.photoAperture * 16.f * std::max(1.f, g_height / 1080.f), 0.f, 0.f};
+            device->SetPixelShaderConstantF(3, photoLook, 1);
+            device->SetPixelShaderConstantF(4, photoFinish, 1);
+            device->SetPixelShaderConstantF(5, framing, 1);
+            device->SetPixelShaderConstantF(6, dof, 1);
+        }
 
         if (occlusion)
         {
@@ -401,7 +541,20 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
         device->SetPixelShaderConstantF(2, look, 1);
         Sampler(device, o, 0, g_copy);
         Sampler(device, o, 1, occlusion ? g_ao[1] : nullptr);
-        Pass(device, scene, g_finalShader);
+        Pass(device, blur ? g_photoSurface[0] : scene, g_finalShader);
+
+        if (blur)
+        {
+            const float alongX[4] = {1.f / g_width, 0.f, 0.f, 0.f};
+            const float alongYLast[4] = {0.f, 1.f / g_height, 1.f, 0.f};
+            Sampler(device, o, 1, nullptr);
+            device->SetPixelShaderConstantF(7, alongX, 1);
+            Sampler(device, o, 0, g_photo[0]);
+            Pass(device, g_photoSurface[1], g_dofShader);
+            device->SetPixelShaderConstantF(7, alongYLast, 1);
+            Sampler(device, o, 0, g_photo[1]);
+            Pass(device, scene, g_dofShader);
+        }
 
         for (DWORD stage = 0; stage < 3; ++stage)
             o.SetTexture(device, stage, nullptr);
@@ -478,7 +631,7 @@ void Post::BeforeCopy(IDirect3DDevice9* device, IDirect3DSurface9* source, unsig
 {
     const Settings& s = Config::Get();
     if (frame == g_lastFrame || g_failed || !source || !Player::InMission() ||
-        !((s.ambientOcclusion && s.aoStrength > 0) || (s.colourGrading && s.gradingStrength > 0)))
+        !((s.ambientOcclusion && s.aoStrength > 0) || (s.colourGrading && s.gradingStrength > 0) || Photo::Active()))
         return;
     g_lastFrame = frame; // the first copy of the frame only, as FXAA
     IDirect3DSurface9* backBuffer = nullptr;

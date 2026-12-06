@@ -8,6 +8,7 @@
 #include "Settings.h"
 #include "UiScale.h"
 #include "Textures.h"
+#include "Photo.h"
 #include "Player.h"
 #include "Actors.h"
 #include "Arsenal.h"
@@ -29,6 +30,7 @@
 #include <imgui_impl_dx9.h>
 #include <imgui_impl_win32.h>
 #include <windows.h>
+#include <shellapi.h>
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -833,6 +835,15 @@ namespace
              : "The view leaves 47: the mouse turns it, W/Z S A/Q D move it, Space and C go up and down, Shift "
                "is faster and Alt slower, the wheel sets the speed, P freezes the game. 47 waits where he is; the teleport key "
                "puts him under the camera. Off again at every start.");
+
+        ImGui::BeginDisabled(!FreeCam::Available() || !Player::InMission());
+        if (SecondaryButton(Photo::Active() ? "  Leave photo mode  " : "  Photo mode  "))
+        {
+            Photo::Toggle();
+            g_open = false;
+        }
+        ImGui::EndDisabled();
+        Note("The game stands still for a picture: zoom, tilt, depth of field, filters; a PNG in Requiem\\photos.");
 
         SectionTitle("Time");
         RowLabel("Game speed");
@@ -2100,6 +2111,231 @@ namespace
     }
 }
 
+namespace
+{
+    // ------------------------------------------------------------------ photo mode
+
+    // The rule-of-thirds grid, over the whole screen (never on the photo: the panel is not drawn
+    // on that frame).
+    void PhotoGrid()
+    {
+        const ImVec2 d = ImGui::GetIO().DisplaySize;
+        ImDrawList* dl = ImGui::GetBackgroundDrawList();
+        const ImU32 line = Color(ImVec4(1.f, 1.f, 1.f, 0.28f));
+        for (int i = 1; i < 3; ++i)
+        {
+            dl->AddLine(ImVec2(d.x * i / 3.f, 0.f), ImVec2(d.x * i / 3.f, d.y), line, 1.f);
+            dl->AddLine(ImVec2(0.f, d.y * i / 3.f), ImVec2(d.x, d.y * i / 3.f), line, 1.f);
+        }
+        // The point the automatic focus measures.
+        const float r = Em() * 0.5f;
+        dl->AddCircle(ImVec2(d.x * 0.5f, d.y * 0.5f), r, Color(ImVec4(1.f, 1.f, 1.f, 0.5f)), 24, 1.5f);
+    }
+
+    // The cinema bars, black, over everything the game drew (the photo included).
+    void PhotoBars()
+    {
+        static const float ASPECTS[] = {0.f, 2.39f, 1.85f, 1.f, 0.8f};
+        const float target = ASPECTS[std::clamp(Config::Get().photoBars, 0, 4)];
+        const ImVec2 d = ImGui::GetIO().DisplaySize;
+        if (target <= 0.f || d.y <= 0.f)
+            return;
+        ImDrawList* dl = ImGui::GetBackgroundDrawList();
+        const ImU32 black = IM_COL32(0, 0, 0, 255);
+        if (target > d.x / d.y)
+        {
+            const float bar = (d.y - d.x / target) * 0.5f;
+            dl->AddRectFilled(ImVec2(0.f, 0.f), ImVec2(d.x, bar), black);
+            dl->AddRectFilled(ImVec2(0.f, d.y - bar), ImVec2(d.x, d.y), black);
+        }
+        else
+        {
+            const float bar = (d.x - d.y * target) * 0.5f;
+            dl->AddRectFilled(ImVec2(0.f, 0.f), ImVec2(bar, d.y), black);
+            dl->AddRectFilled(ImVec2(d.x - bar, 0.f), ImVec2(d.x, d.y), black);
+        }
+    }
+
+    // A slider in percent over a value from lo to hi.
+    bool PercentSlider(const char* label, const char* id, float& value, float lo, float hi)
+    {
+        RowLabel(label);
+        ImGui::SetNextItemWidth(-1.f);
+        int percent = int(std::lround(value * 100.f));
+        const bool changed = ImGui::SliderInt(id, &percent, int(lo * 100.f), int(hi * 100.f), "%d %%");
+        if (changed)
+            value = percent / 100.f;
+        return changed;
+    }
+
+    void PhotoPanel()
+    {
+        Settings& s = Config::Get();
+        const ImVec2 display = ImGui::GetIO().DisplaySize;
+        const float em = Em();
+        const float width = std::min(em * 21.f, display.x * 0.4f);
+        if (s.photoGrid)
+            PhotoGrid();
+
+        ImGui::SetNextWindowPos(ImVec2(display.x - width - em * 0.8f, em * 0.8f));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0.f), ImVec2(width, display.y - em * 1.6f));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(em * 1.2f, em * 0.9f));
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(BACKGROUND.x, BACKGROUND.y, BACKGROUND.z, 0.9f));
+        const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                                       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize |
+                                       ImGuiWindowFlags_NoFocusOnAppearing;
+        if (ImGui::Begin("##photo", nullptr, flags))
+        {
+            const ImVec2 origin = ImGui::GetWindowPos();
+            const ImVec2 size = ImGui::GetWindowSize();
+            ImGui::GetWindowDrawList()->AddRectFilled(origin, ImVec2(origin.x + em * 0.18f, origin.y + size.y),
+                                                      Color(RED), ImGui::GetStyle().WindowRounding,
+                                                      ImDrawFlags_RoundCornersLeft);
+            ImGui::PushFont(g_fontTitle);
+            ImGui::TextUnformatted("Photo mode");
+            ImGui::PopFont();
+
+            SectionTitle("Camera");
+            {
+                // The zoom shown as the focal length of a 35 mm camera (24 mm high).
+                float sx = 0.f, sy = 0.f;
+                const float zoom = Photo::Zoom();
+                const float base = Display::Projection(sx, sy) && sy > 0.f ? 12.f * sy / zoom : 0.f;
+                RowLabel("Focal length");
+                ImGui::SetNextItemWidth(-1.f);
+                if (base > 0.f)
+                {
+                    float focal = base * zoom;
+                    if (ImGui::SliderFloat("##focal", &focal, base * 0.5f, base * 8.f, "%.0f mm",
+                                           ImGuiSliderFlags_Logarithmic))
+                        Photo::SetZoom(focal / base);
+                }
+                else
+                {
+                    float z = zoom;
+                    if (ImGui::SliderFloat("##zoom", &z, 0.5f, 8.f, "x %.2f", ImGuiSliderFlags_Logarithmic))
+                        Photo::SetZoom(z);
+                }
+                RowLabel("Tilt");
+                ImGui::SetNextItemWidth(-1.f);
+                float roll = Photo::Roll() * 57.29578f;
+                if (ImGui::SliderFloat("##roll", &roll, -45.f, 45.f, "%.0f°"))
+                    Photo::SetRoll(roll / 57.29578f);
+                RowLabel("Speed");
+                ImGui::SetNextItemWidth(-1.f);
+                ImGui::SliderFloat("##photospeed", &s.freeCamSpeed, 25.f, 5000.f, "%.0f cm/s",
+                                   ImGuiSliderFlags_Logarithmic);
+                bool frozen = Photo::Frozen();
+                if (ImGui::Checkbox("Game frozen", &frozen))
+                    Photo::SetFrozen(frozen);
+                ImGui::SameLine(0.f, em * 1.5f);
+                if (ImGui::SmallButton(" Level "))
+                    Photo::SetRoll(0.f);
+                ImGui::SameLine();
+                if (ImGui::SmallButton(" Zoom 1:1 "))
+                    Photo::SetZoom(1.f);
+            }
+
+            SectionTitle("Depth of field");
+            {
+                ImGui::BeginDisabled(!Post::DepthReadable());
+                ImGui::Checkbox("Depth of field", &s.photoDof);
+                ImGui::BeginDisabled(!s.photoDof);
+                int mode = s.photoAutoFocus ? 0 : 1;
+                if (ImGui::RadioButton("Focus at the centre", mode == 0))
+                    s.photoAutoFocus = true;
+                ImGui::SameLine();
+                if (ImGui::RadioButton("At a distance", mode == 1))
+                    s.photoAutoFocus = false;
+                ImGui::BeginDisabled(s.photoAutoFocus);
+                RowLabel("Distance");
+                ImGui::SetNextItemWidth(-1.f);
+                ImGui::SliderFloat("##focus", &s.photoFocus, 0.3f, 200.f, "%.1f m", ImGuiSliderFlags_Logarithmic);
+                ImGui::EndDisabled();
+                PercentSlider("Blur", "##aperture", s.photoAperture, 0.f, 1.f);
+                ImGui::EndDisabled();
+                ImGui::EndDisabled();
+                if (!Post::DepthReadable())
+                    Note("The scene's depth cannot be read on this card.");
+            }
+
+            SectionTitle("Picture");
+            {
+                static const char* FILTERS[] = {"None", "Black and white", "Sepia", "Red alone", "Film", "Cold"};
+                RowLabel("Filter");
+                ImGui::SetNextItemWidth(-1.f);
+                ImGui::Combo("##filter", &s.photoFilter, FILTERS, IM_ARRAYSIZE(FILTERS));
+                RowLabel("Exposure");
+                ImGui::SetNextItemWidth(-1.f);
+                ImGui::SliderFloat("##exposure", &s.photoExposure, -2.f, 2.f, "%+.1f EV");
+                PercentSlider("Contrast", "##contrast", s.photoContrast, -1.f, 1.f);
+                PercentSlider("Saturation", "##saturation", s.photoSaturation, -1.f, 1.f);
+                PercentSlider("Temperature", "##temperature", s.photoTemperature, -1.f, 1.f);
+                PercentSlider("Vignette", "##vignette", s.photoVignette, 0.f, 1.f);
+                PercentSlider("Film grain", "##grain", s.photoGrain, 0.f, 1.f);
+                static const char* BARS[] = {"None", "2.39:1 (cinema)", "1.85:1", "Square", "4:5 (portrait)"};
+                RowLabel("Frame");
+                ImGui::SetNextItemWidth(-1.f);
+                ImGui::Combo("##bars", &s.photoBars, BARS, IM_ARRAYSIZE(BARS));
+                ImGui::Checkbox("Rule-of-thirds grid", &s.photoGrid);
+                ImGui::SameLine(0.f, em * 1.5f);
+                if (ImGui::SmallButton(" Reset the picture "))
+                {
+                    const Settings defaults;
+                    s.photoFilter = defaults.photoFilter;
+                    s.photoExposure = defaults.photoExposure;
+                    s.photoContrast = defaults.photoContrast;
+                    s.photoSaturation = defaults.photoSaturation;
+                    s.photoTemperature = defaults.photoTemperature;
+                    s.photoVignette = defaults.photoVignette;
+                    s.photoGrain = defaults.photoGrain;
+                    s.photoBars = defaults.photoBars;
+                }
+            }
+
+            ImGui::Dummy(ImVec2(0.f, em * 0.4f));
+            if (PrimaryButton("  Take the photo  "))
+                Photo::Capture();
+            ImGui::SameLine();
+            if (SecondaryButton("  Folder  "))
+            {
+                const std::wstring folder = Screenshot::PhotoFolder();
+                CreateDirectoryW(folder.c_str(), nullptr);
+                ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            }
+            ImGui::SameLine();
+            if (SecondaryButton("  Leave  "))
+                Photo::Toggle();
+            const std::wstring last = Screenshot::LastPhoto();
+            if (!last.empty())
+            {
+                char name[260] = {};
+                WideCharToMultiByte(CP_UTF8, 0, last.substr(last.find_last_of(L'\\') + 1).c_str(), -1, name,
+                                    sizeof(name), nullptr, nullptr);
+                ImGui::PushFont(g_fontSmall);
+                ImGui::TextColored(MUTED, "Last: %s", name);
+                ImGui::PopFont();
+            }
+
+            ImGui::Dummy(ImVec2(0.f, em * 0.3f));
+            ImGui::PushFont(g_fontSmall);
+            ImGui::PushStyleColor(ImGuiCol_Text, MUTED);
+            std::string keys = "Right button held: turn the camera, and the wheel zooms. W/Z S A/Q D, Space and C "
+                               "move it, Shift faster, Alt slower. P: freeze or let go. H: hide this panel.";
+            if (s.screenshotKey)
+                keys += " " + KeyName(s.screenshotKey) + ": the photo.";
+            if (s.keyPhoto)
+                keys += " " + KeyName(s.keyPhoto) + ": leave.";
+            ImGui::TextWrapped("%s", keys.c_str());
+            ImGui::PopStyleColor();
+            ImGui::PopFont();
+        }
+        ImGui::End();
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
+    }
+}
+
 void Overlay::Draw(IDirect3DDevice9* device)
 {
     if (!g_ready)
@@ -2124,7 +2360,12 @@ void Overlay::Draw(IDirect3DDevice9* device)
         }
     }
     if (Pressed(settings.screenshotKey, g_screenshotKeyDown))
-        Screenshot::Request();
+    {
+        if (Photo::Active())
+            Photo::Capture();
+        else
+            Screenshot::Request();
+    }
     const bool previousTab = Pressed(VK_PRIOR, g_previousTabDown);
     const bool nextTab = Pressed(VK_NEXT, g_nextTabDown);
     if (g_open && previousTab)
@@ -2133,8 +2374,10 @@ void Overlay::Draw(IDirect3DDevice9* device)
         SelectTab(g_tab + 1);
 
     CaptureKey();
+    // The photo: this frame is drawn without anything of Requiem's but the cinema bars.
+    const bool capture = Photo::TakeCaptureFrame();
     if (!g_open && g_openAnim <= 0.f && !settings.showFps && g_noticeTime <= 0.f && g_loadingShown <= 0.f &&
-        !Profiles::Hiding() &&
+        !Profiles::Hiding() && !Photo::Active() &&
         !(Player::InMission() && (settings.actorLabels || settings.trespassHud || settings.suspicionHud || settings.ratingHud || settings.instinctEnforcers)))
         return;
 
@@ -2143,8 +2386,8 @@ void Overlay::Draw(IDirect3DDevice9* device)
     // Requiem's own cursor, moved by the game's mouse while the menu is open: queued after
     // the Win32 back end's, so it wins.
     ImGuiIO& io = ImGui::GetIO();
-    const bool mouse = g_open && Input::MouseSeen();
-    io.MouseDrawCursor = mouse;
+    const bool mouse = (g_open || Photo::CursorShown()) && Input::MouseSeen();
+    io.MouseDrawCursor = mouse && !capture; // never on the photo
     if (mouse)
     {
         const Input::Mouse m = Input::TakeMouse();
@@ -2154,10 +2397,23 @@ void Overlay::Draw(IDirect3DDevice9* device)
         if (m.wheel != 0.f)
             io.AddMouseWheelEvent(0.f, m.wheel);
     }
-    else if (!g_open)
+    else
         io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
     ImGui::NewFrame();
     const float dt = std::min(ImGui::GetIO().DeltaTime, 0.1f);
+    if (Photo::Active())
+        PhotoBars();
+    if (capture)
+    {
+        ImGui::EndFrame();
+        ImGui::Render();
+        if (SUCCEEDED(device->BeginScene()))
+        {
+            ImGui_ImplDX9_RenderDrawData(ImGui::GetDrawData());
+            device->EndScene();
+        }
+        return;
+    }
     g_openAnim = std::clamp(g_openAnim + (g_open ? dt : -dt) / 0.22f, 0.f, 1.f);
     g_tabAnim = std::min(1.f, g_tabAnim + dt / 0.28f);
     g_toastTime = std::max(0.f, g_toastTime - dt);
@@ -2171,7 +2427,9 @@ void Overlay::Draw(IDirect3DDevice9* device)
         MainWindow(dt);
     else
     {
-        if (settings.showFps)
+        if (Photo::PanelShown())
+            PhotoPanel();
+        else if (settings.showFps)
             FpsCounter();
         NoticeLine();
     }

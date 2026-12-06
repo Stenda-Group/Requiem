@@ -10,6 +10,7 @@
 #include "FreeCam.h"
 #include "Fxaa.h"
 #include "Post.h"
+#include "Photo.h"
 #include "Detail.h"
 #include "Gamepad.h"
 #include "Instinct.h"
@@ -174,6 +175,7 @@ namespace
                 g_state.width = pp.BackBufferWidth;
                 g_state.height = pp.BackBufferHeight;
             }
+            Photo::Frame();
             Player::Frame();
             FreeCam::Frame();
             Actors::Frame();

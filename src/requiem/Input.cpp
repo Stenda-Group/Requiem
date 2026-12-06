@@ -37,12 +37,19 @@ namespace
     Input::Mouse g_mouse;
     bool g_mouseSeen = false;
     volatile bool g_look = false;
+    volatile bool g_photoCursor = false; // photo mode: the mouse moves the cursor over its panel
     float g_lookX = 0.f, g_lookY = 0.f, g_lookWheel = 0.f;
 
     // The game's input goes to Requiem: the menu, or the free camera.
     bool Taken()
     {
-        return Overlay::IsOpen() || g_look;
+        return Overlay::IsOpen() || g_look || g_photoCursor;
+    }
+
+    // The mouse moves Requiem's cursor: the menu is open, or photo mode shows its panel.
+    bool Cursor()
+    {
+        return Overlay::IsOpen() || g_photoCursor;
     }
 
     Kind KindOf(IDirectInputDevice8A* device)
@@ -107,7 +114,7 @@ namespace
             // The controller's right stick and buttons, added to the mouse's own.
             const Gamepad::Mouse pad = Gamepad::TakeMouse();
             const bool* padKeys = Gamepad::Keys();
-            if (Overlay::IsOpen())
+            if (Cursor())
             {
                 const auto* state = static_cast<const DIMOUSESTATE*>(data);
                 std::lock_guard<std::mutex> guard(g_lock);
@@ -201,7 +208,7 @@ namespace
             AddPadKeys(objectSize, items, capacity, count);
         if ((kind != Kind::Mouse && kind != Kind::Keyboard) || !Taken())
             return result;
-        const bool menu = Overlay::IsOpen();
+        const bool menu = Cursor();
         if (kind == Kind::Mouse && items && !(flags & DIGDD_PEEK) && !menu)
         {
             std::lock_guard<std::mutex> guard(g_lock);
@@ -342,6 +349,11 @@ void Input::PlaceMouse(float x, float y)
     for (bool& button : g_mouse.buttons)
         button = false;
     g_mouse.wheel = 0.f;
+}
+
+void Input::SetPhotoCursor(bool on)
+{
+    g_photoCursor = on;
 }
 
 void Input::SetLook(bool on)
