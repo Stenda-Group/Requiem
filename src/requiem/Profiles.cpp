@@ -1,5 +1,6 @@
 #include "Profiles.h"
 #include "Log.h"
+#include "MainMenu.h"
 #include "Pattern.h"
 #include "Settings.h"
 
@@ -353,6 +354,9 @@ namespace
     {
         if (!g_lookupHooked && g_sys)
             HookLookup();
+        // A mod's button of the main menu: the mod is told, the main menu stays.
+        if (MainMenu::Clicked(name))
+            return;
         const char* instead = nullptr;
         {
             std::lock_guard lock(g_lock);
@@ -426,6 +430,20 @@ void Profiles::ReopenWindow()
         }
     Log::Write("Menus: \"%s\" opened again, laid out for the new resolution", name);
     h_OpenWindow(gui, nullptr, name, a, b);
+}
+
+bool Profiles::OpenNamed(const char* name)
+{
+    void* gui;
+    {
+        std::lock_guard lock(g_lock);
+        if (!o_OpenWindow || !g_shownGui || g_hiding)
+            return false;
+        gui = g_shownGui;
+    }
+    // As a button of the menus opens its window (ZProfileList's click: true, false).
+    h_OpenWindow(gui, nullptr, name, true, false);
+    return true;
 }
 
 bool Profiles::Hiding()

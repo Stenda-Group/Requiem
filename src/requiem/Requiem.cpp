@@ -24,6 +24,7 @@
 #include "Developer.h"
 #include "FreeCam.h"
 #include "Log.h"
+#include "MainMenu.h"
 #include "Mods.h"
 #include "Render.h"
 #include "Settings.h"
@@ -127,6 +128,7 @@ extern "C" __declspec(dllexport) void __cdecl RequiemStart()
     Developer::Install();
     FreeCam::Install();
     Videos::Install();
+    MainMenu::Install();
     Mods::Load();
     Update::Install();
 }

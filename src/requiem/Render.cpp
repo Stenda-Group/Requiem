@@ -16,6 +16,7 @@
 #include "Instinct.h"
 #include "Display.h"
 #include "Log.h"
+#include "MainMenu.h"
 #include "Overlay.h"
 #include "Pattern.h"
 #include "Screenshot.h"
@@ -185,6 +186,7 @@ namespace
             Arsenal::Frame();
             Developer::Frame();
             Mods::Frame();
+            MainMenu::Frame();
             Display::BeforeFrame(engine);
             Detail::Frame(engine);
             Textures::Frame();

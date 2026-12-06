@@ -35,4 +35,8 @@ namespace Profiles
     // changes the resolution, the one shown is opened again (as the game's own Options pages
     // are, being closed by Accept). Not the windows that act when they open (load, save…).
     void ReopenWindow();
+
+    // Opens a window of the menus by its name in frontend.xml, as a button would (game thread).
+    // False if no window of the menus has been shown yet.
+    bool OpenNamed(const char* name);
 }

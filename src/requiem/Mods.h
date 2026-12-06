@@ -42,4 +42,7 @@ namespace Mods
     // Who an actor of the mission is ("Manuel Delgado", or a drawn name): what the SDK's
     // ActorIdentity gives, for the menu's own lists. path: his name in the level.
     std::string ActorName(void* actor, const char* path);
+
+    // A mod's button of the main menu was clicked (owner: the mod's rank; MainMenu.cpp).
+    void MainMenuClicked(int owner, int button);
 }

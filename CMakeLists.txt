@@ -76,6 +76,7 @@ add_library(Requiem SHARED
     src/requiem/Textures.cpp
     src/requiem/Missions.cpp
     src/requiem/Profiles.cpp
+    src/requiem/MainMenu.cpp
     src/requiem/Movement.cpp
     src/requiem/Instinct.cpp
     src/requiem/Sound.cpp

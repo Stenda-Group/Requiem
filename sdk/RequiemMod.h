@@ -286,6 +286,21 @@ typedef struct RequiemApi
     /* 1 when changed. Slider and list have their label on the left, as a row. */
     int (*MenuSlider)(const char* label, int* value, int min, int max);
     int (*MenuCombo)(const char* label, int* index, const char* const* items, int count);
+
+    /* --- Version 3, the game's main menu and window --- */
+
+    /* Adds a button to the game's main menu, right under "Start game", in the menu's own style.
+       Only from RequiemModLoad: the menus are read afterwards. label in UTF-8; Requiem writes it
+       in capitals, as the game writes its own buttons. Returns the button's number,
+       given back by OnMainMenuButton; -1 if it could not be added. */
+    int (*MainMenuButton)(const char* label);
+    /* Opens a window of the game's menus by its name in menu/frontend.xml, as a button of the
+       menus would ("DifficultySelectMenu" is what "Start game" opens). From any thread: done at
+       the next frame. 0 during a mission. */
+    int (*OpenGameWindow)(const char* name);
+    /* The game's window (an HWND), for a mod that places a window of its own over it; NULL until
+       the game has made it. No other window shows over the game in fullscreen: only in a window. */
+    void* (*GameWindow)(void);
 } RequiemApi;
 
 typedef struct RequiemModInfo
@@ -325,6 +340,8 @@ typedef struct RequiemEvents
     void (*OnHud)(float seconds);
     /* The mod's tab of the F9 menu (named after the mod) is shown: Menu functions only. */
     void (*OnMenu)(void);
+    /* One of the mod's buttons of the main menu (RequiemApi::MainMenuButton) was clicked: its number. */
+    void (*OnMainMenuButton)(int button);
 } RequiemEvents;
 
 /* Exported by every mod. Returns 1 to be loaded, 0 to be left out. */

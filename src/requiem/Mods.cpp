@@ -6,9 +6,11 @@
 #include "Identity.h"
 #include "Instinct.h"
 #include "Log.h"
+#include "MainMenu.h"
 #include "Overlay.h"
 #include "Player.h"
 #include "Rating.h"
+#include "Render.h"
 #include "Settings.h"
 
 #include "../../sdk/RequiemMod.h"
@@ -33,11 +35,13 @@ namespace
         RequiemEvents events{};
         std::wstring folder;  // Requiem\mods\<the DLL's name>
         std::string folderUtf8;
+        int buttons = 0;      // its buttons of the main menu
     };
 
     std::mutex g_lock;          // the list, read by the menu
     std::vector<Mod> g_mods;
     Mod* g_calling = nullptr;   // the mod whose event runs (game thread): Log prefixes its name
+    int g_loading = -1;         // the rank of the mod being loaded (RequiemModLoad)
     RequiemApi g_api{};
 
     // --- RequiemApi ---------------------------------------------------------------
@@ -50,6 +54,30 @@ namespace
         vsnprintf(text, sizeof(text), format, args);
         va_end(args);
         Log::Write("[%s] %s", g_calling ? g_calling->entry.name.c_str() : "mod", text);
+    }
+
+    int ApiMainMenuButton(const char* label)
+    {
+        if (!g_calling || g_loading < 0)
+            return -1; // only from RequiemModLoad
+        const int button = g_calling->buttons;
+        if (!MainMenu::AddButton(label, g_loading, button))
+            return -1;
+        ++g_calling->buttons;
+        return button;
+    }
+
+    int ApiOpenGameWindow(const char* name)
+    {
+        if (Player::InMission())
+            return 0;
+        MainMenu::Open(name);
+        return 1;
+    }
+
+    void* ApiGameWindow()
+    {
+        return Render::Get().window;
     }
 
     void ApiNotify(const char* text)
@@ -699,6 +727,9 @@ void Mods::Load()
     g_api.ActorIdentity = &ApiActorIdentity;
     g_api.GameText = &ApiGameText;
     g_api.InstinctTargets = &Instinct::SetTargets;
+    g_api.MainMenuButton = &ApiMainMenuButton;
+    g_api.OpenGameWindow = &ApiOpenGameWindow;
+    g_api.GameWindow = &ApiGameWindow;
     Overlay::ModApi(g_api); // scene, language, drawing and menu
 
     const std::wstring folder = Game::RequiemFolder() + L"\\mods";
@@ -734,7 +765,9 @@ void Mods::Load()
             RequiemModInfo info{};
             bool faulted = false;
             g_calling = &mod;
+            g_loading = int(mods.size());
             const int accepted = GuardedLoad(load, &info, &mod.events, &faulted);
+            g_loading = -1;
             g_calling = nullptr;
             info.name[sizeof(info.name) - 1] = info.author[sizeof(info.author) - 1] = info.version[sizeof(info.version) - 1] = 0;
             if (info.name[0])
@@ -967,4 +1000,18 @@ bool Mods::WantsHud()
 void Mods::Hud(float seconds)
 {
     Each(&RequiemEvents::OnHud, "OnHud", [seconds](auto fn) { return GuardedFloat(fn, seconds); });
+}
+
+void Mods::MainMenuClicked(int owner, int button)
+{
+    if (owner < 0 || owner >= int(g_mods.size()))
+        return;
+    Mod& mod = g_mods[owner];
+    if (!mod.entry.active || !mod.events.OnMainMenuButton)
+        return;
+    g_calling = &mod;
+    const bool ok = GuardedInt(mod.events.OnMainMenuButton, button);
+    g_calling = nullptr;
+    if (!ok)
+        SwitchOff(mod, "OnMainMenuButton");
 }
