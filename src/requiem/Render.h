@@ -11,6 +11,8 @@
 #pragma once
 #include <d3d9.h>
 #include <cstdint>
+
+#include "Fxaa.h"
 #include <string>
 
 namespace Render
@@ -42,4 +44,6 @@ namespace Render
     // it faulted (0x48FD43, a null pointer).
     constexpr unsigned WINDOW_STYLE_MESSAGE = 0x8000 /* WM_APP */ + 0x152;
     const State& Get();
+    // The device functions as they were before Requiem's hooks (for Requiem's own passes).
+    Fxaa::Originals Originals();
 }

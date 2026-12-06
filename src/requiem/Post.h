@@ -17,10 +17,18 @@
 //  - Softer light and colour: the darkest shadows lifted a little, the brightest highlights
 //    rolled off instead of clipped, the shadows a touch cooler and the lights a touch warmer.
 //
-// It runs where FXAA runs, on the finished scene before the game's own effects and its HUD:
+// The occlusion and grading run where FXAA runs, on the finished scene before the game's own effects and its HUD:
 // at the first copy the engine makes of it in a frame. Missions only.
+//
+// After the engine's own post filter (its colour curves, its blur of the distance, its glow and
+// trail, ZPostFilterWintelD3D::Update) comes Requiem's finish: a glow around bright light, and
+// contrast adaptive sharpening, which nothing after it softens again (FXAA and the engine's
+// blurs come before). Missions only.
 namespace Post
 {
+    bool Install();    // hooks the engine's post filter (found by its run-time type information)
+    void AfterFilter(); // the finish, right after the engine's post filter
+
     // From CreateDepthStencilSurface: true if the scene's depth buffer was made readable (out set).
     bool CreateSceneDepth(IDirect3DDevice9* device, UINT width, UINT height, D3DFORMAT format,
                           D3DMULTISAMPLE_TYPE multisample, IDirect3DSurface9** out);

@@ -29,6 +29,11 @@ struct Settings
     int aoStrength = 100;          // its strength, percent (0..200)
     bool colourGrading = true;     // softer light and colours on the scene (Post)
     int gradingStrength = 100;     // their strength, percent (0..200)
+    bool sharpen = true;           // contrast adaptive sharpening, after the engine's own effects (Post)
+    int sharpenStrength = 50;      // percent (0..100)
+    bool bloom = true;             // a soft glow around bright light (Post)
+    int bloomStrength = 50;        // percent (0..200)
+    bool engineBlur = true;        // the levels' own blur of the distance (the engine's post filter)
     std::string postTest;          // automated tests only: "ao" shows the occlusion alone (never saved)
     int anisotropy = 16;           // anisotropic filtering level (0 or 1 = the game's own filtering)
 

@@ -503,6 +503,11 @@ bool Render::Install()
                 "ZRenderWintelD3D::Flip");
 }
 
+Fxaa::Originals Render::Originals()
+{
+    return {o_SetTexture, o_SetSamplerState, o_StretchRect};
+}
+
 const Render::State& Render::Get()
 {
     return g_state;

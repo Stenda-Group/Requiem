@@ -660,6 +660,27 @@ namespace
         }
         Note("The deepest shadows lifted a little, the brightest highlights rolled off instead of clipped, "
              "shadows a touch cooler and lights a touch warmer. Made by Requiem, in missions.");
+        ImGui::Checkbox("Glow around light", &settings.bloom);
+        if (settings.bloom)
+        {
+            RowLabel("Strength");
+            ImGui::SetNextItemWidth(Em() * 12.f);
+            ImGui::SliderInt("##bloomStrength", &settings.bloomStrength, 0, 200, "%d %%");
+        }
+        Note("Lamps, windows and sunlit walls shed a soft halo, as light does through a lens.");
+
+        SectionTitle("Sharpness");
+        ImGui::Checkbox("Sharpen the picture", &settings.sharpen);
+        if (settings.sharpen)
+        {
+            RowLabel("Strength");
+            ImGui::SetNextItemWidth(Em() * 12.f);
+            ImGui::SliderInt("##sharpenStrength", &settings.sharpenStrength, 0, 100, "%d %%");
+        }
+        Note("Brings back the detail of textures softened by the smoothing and the engine's effects; "
+             "edges that are already sharp are left alone.");
+        ImGui::Checkbox("The levels' blur of the distance", &settings.engineBlur);
+        Note("Some levels blur what is far away, as a camera would. Off, the distance stays sharp.");
 
         SectionTitle("Level of detail");
         RowLabel("Full detail up to");

@@ -1,10 +1,13 @@
 #include "Post.h"
 #include "Display.h"
 #include "Log.h"
+#include "Pattern.h"
 #include "Photo.h"
 #include "Player.h"
+#include "Render.h"
 #include "Settings.h"
 
+#include <MinHook.h>
 #include <d3dcompiler.h>
 #include <windows.h>
 #include <algorithm>
@@ -261,6 +264,92 @@ float4 main(float2 uv : TEXCOORD0, float2 pixel : VPOS) : COLOR
 }
 )";
 
+    // The glow (bloom), built on smaller and smaller copies of the picture: the first keeps only
+    // what is bright, each one halves the size; then each is laid back, softened, on the one
+    // above it (additively), and the largest is added to the picture by the last pass.
+    //   c8: one texel of the source, z = 1 on the first copy (only the bright part), w: weight.
+    const char* BLOOM_DOWN_SHADER = R"(
+sampler2D source : register(s0);
+float4 step : register(c8);
+
+float4 main(float2 uv : TEXCOORD0) : COLOR
+{
+    float2 t = step.xy;
+    float3 c = (tex2Dlod(source, float4(uv + t * float2(-1, -1), 0, 0)).rgb +
+                tex2Dlod(source, float4(uv + t * float2( 1, -1), 0, 0)).rgb +
+                tex2Dlod(source, float4(uv + t * float2(-1,  1), 0, 0)).rgb +
+                tex2Dlod(source, float4(uv + t * float2( 1,  1), 0, 0)).rgb) * 0.25;
+    if (step.z > 0.5)
+    {
+        // Only light: a bright lamp, a window, the sun on a white wall. Soft knee, so that
+        // nothing pops in or out as the camera turns.
+        float l = max(c.r, max(c.g, c.b));
+        float k = saturate((l - 0.55) / 0.45);
+        c *= k * k;
+    }
+    return float4(c, 1);
+}
+)";
+
+    const char* BLOOM_UP_SHADER = R"(
+sampler2D source : register(s0);
+float4 step : register(c8);
+
+float4 main(float2 uv : TEXCOORD0) : COLOR
+{
+    // A 3 x 3 tent on the smaller copy, laid on the larger one by additive blending.
+    float2 t = step.xy;
+    float3 c = tex2Dlod(source, float4(uv, 0, 0)).rgb * 4;
+    c += (tex2Dlod(source, float4(uv + float2(-t.x, 0), 0, 0)).rgb + tex2Dlod(source, float4(uv + float2(t.x, 0), 0, 0)).rgb +
+          tex2Dlod(source, float4(uv + float2(0, -t.y), 0, 0)).rgb + tex2Dlod(source, float4(uv + float2(0, t.y), 0, 0)).rgb) * 2;
+    c += tex2Dlod(source, float4(uv + t * float2(-1, -1), 0, 0)).rgb + tex2Dlod(source, float4(uv + t * float2(1, -1), 0, 0)).rgb +
+         tex2Dlod(source, float4(uv + t * float2(-1, 1), 0, 0)).rgb + tex2Dlod(source, float4(uv + t * float2(1, 1), 0, 0)).rgb;
+    return float4(c / 16 * step.w, 1);
+}
+)";
+
+    // The very last pass, after the engine's own effects (its colour curves, its blur of the
+    // distance, its glow): contrast adaptive sharpening, after AMD's FidelityFX CAS (sharpens
+    // where the texture is soft, less where it already has contrast, so edges do not ring),
+    // then the glow added.
+    //   c8: 1 / width, 1 / height, sharpening (0..1), glow strength.
+    const char* FINISH_SHADER = R"(
+sampler2D sceneMap : register(s0);
+sampler2D glowMap : register(s3);
+float4 finish : register(c8);
+
+float3 At(float2 uv) { return tex2Dlod(sceneMap, float4(uv, 0, 0)).rgb; }
+
+float4 main(float2 uv : TEXCOORD0) : COLOR
+{
+    float2 t = finish.xy;
+    float3 e = At(uv);
+    float3 c = e;
+    if (finish.z < 0) // test view: the glow alone
+        return float4(saturate(tex2Dlod(glowMap, float4(uv, 0, 0)).rgb * finish.w), 1);
+    if (finish.z > 0)
+    {
+        float3 b = At(uv + float2(0, -t.y)), d = At(uv + float2(-t.x, 0));
+        float3 f = At(uv + float2(t.x, 0)), h = At(uv + float2(0, t.y));
+        float3 a = At(uv + float2(-t.x, -t.y)), g = At(uv + float2(-t.x, t.y));
+        float3 i = At(uv + float2(t.x, -t.y)), j = At(uv + float2(t.x, t.y));
+        float3 mn = min(min(min(d, e), min(f, b)), h);
+        float3 mx = max(max(max(d, e), max(f, b)), h);
+        mn += min(mn, min(min(a, g), min(i, j)));
+        mx += max(mx, max(max(a, g), max(i, j)));
+        float3 amp = sqrt(saturate(min(mn, 2 - mx) / max(mx, 0.0001)));
+        float3 w = amp * (-1 / lerp(8, 5, finish.z));
+        c = saturate((b * w + d * w + f * w + h * w + e) / (1 + 4 * w));
+    }
+    if (finish.w > 0)
+    {
+        float3 glow = tex2Dlod(glowMap, float4(uv, 0, 0)).rgb * finish.w;
+        c = 1 - (1 - c) * (1 - saturate(glow)); // screen: the glow brightens, never clips to white
+    }
+    return float4(c, 1);
+}
+)";
+
     const char* VERTEX_SHADER = R"(
 float4 halfPixel : register(c0); // -1/width, 1/height: D3D9 pixel centres
 struct Out { float4 position : POSITION; float2 uv : TEXCOORD0; };
@@ -304,6 +393,14 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
     IDirect3DPixelShader9* g_dofShader = nullptr;
     IDirect3DTexture9* g_photo[2] = {}; // photo mode's depth of field: the graded scene, then blurred along x
     IDirect3DSurface9* g_photoSurface[2] = {};
+    IDirect3DPixelShader9* g_bloomDownShader = nullptr;
+    IDirect3DPixelShader9* g_bloomUpShader = nullptr;
+    IDirect3DPixelShader9* g_finishShader = nullptr;
+    constexpr int BLOOM_LEVELS = 5;            // half the screen down to a 32nd
+    IDirect3DTexture9* g_bloom[BLOOM_LEVELS] = {};
+    IDirect3DSurface9* g_bloomSurface[BLOOM_LEVELS] = {};
+    UINT g_bloomWidth[BLOOM_LEVELS] = {}, g_bloomHeight[BLOOM_LEVELS] = {};
+    unsigned long long g_finishedFrame = 0;     // the last frame the finish was drawn on
     IDirect3DVertexShader9* g_vertex = nullptr;
     IDirect3DStateBlock9* g_state = nullptr;
     IDirect3DDevice9* g_device = nullptr;
@@ -380,6 +477,11 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
             Free(g_photoSurface[i]);
             Free(g_photo[i]);
         }
+        for (int i = 0; i < BLOOM_LEVELS; ++i)
+        {
+            Free(g_bloomSurface[i]);
+            Free(g_bloom[i]);
+        }
     }
 
     bool Prepare(IDirect3DDevice9* device, const D3DSURFACE_DESC& desc)
@@ -394,6 +496,12 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
             g_aoShader = g_blurShader = g_finalShader = g_dofShader = nullptr;
             g_photo[0] = g_photo[1] = nullptr;
             g_photoSurface[0] = g_photoSurface[1] = nullptr;
+            g_bloomDownShader = g_bloomUpShader = g_finishShader = nullptr;
+            for (int i = 0; i < BLOOM_LEVELS; ++i)
+            {
+                g_bloom[i] = nullptr;
+                g_bloomSurface[i] = nullptr;
+            }
             g_vertex = nullptr;
             g_state = nullptr;
             g_device = device;
@@ -405,13 +513,20 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
             g_blurShader = PixelShader(device, common + BLUR + BLUR_SHADER, "Blur");
             g_finalShader = PixelShader(device, common + BLUR + PHOTO + FINAL_SHADER, "Grading");
             g_dofShader = PixelShader(device, common + PHOTO + DOF_SHADER, "Depth of field");
+            g_bloomDownShader = PixelShader(device, BLOOM_DOWN_SHADER, "Glow (down)");
+            g_bloomUpShader = PixelShader(device, BLOOM_UP_SHADER, "Glow (up)");
+            g_finishShader = PixelShader(device, FINISH_SHADER, "Sharpening");
             if (ID3DBlob* vs = Compile(VERTEX_SHADER, "vs_3_0", "Quad"))
             {
                 device->CreateVertexShader(static_cast<const DWORD*>(vs->GetBufferPointer()), &g_vertex);
                 vs->Release();
             }
-            if (!g_aoShader || !g_blurShader || !g_finalShader || !g_dofShader || !g_vertex)
+            if (!g_aoShader || !g_blurShader || !g_finalShader || !g_dofShader || !g_bloomDownShader ||
+                !g_bloomUpShader || !g_finishShader || !g_vertex)
             {
+                Free(g_bloomDownShader);
+                Free(g_bloomUpShader);
+                Free(g_finishShader);
                 Free(g_aoShader);
                 Free(g_blurShader);
                 Free(g_finalShader);
@@ -445,11 +560,26 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
         o.SetSamplerState(device, stage, D3DSAMP_SRGBTEXTURE, FALSE);
     }
 
-    void Pass(IDirect3DDevice9* device, IDirect3DSurface9* target, IDirect3DPixelShader9* shader)
+    void LinearSampler(IDirect3DDevice9* device, const Fxaa::Originals& o, DWORD stage, IDirect3DBaseTexture9* texture)
     {
+        Sampler(device, o, stage, texture);
+        o.SetSamplerState(device, stage, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+        o.SetSamplerState(device, stage, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+    }
+
+    void Pass(IDirect3DDevice9* device, IDirect3DSurface9* target, IDirect3DPixelShader9* shader, UINT width = 0,
+              UINT height = 0)
+    {
+        if (!width)
+        {
+            width = g_width;
+            height = g_height;
+        }
         device->SetRenderTarget(0, target);
-        const D3DVIEWPORT9 viewport{0, 0, g_width, g_height, 0.f, 1.f};
+        const D3DVIEWPORT9 viewport{0, 0, width, height, 0.f, 1.f};
         device->SetViewport(&viewport);
+        const float halfPixel[4] = {-1.f / width, 1.f / height, 0.f, 0.f};
+        device->SetVertexShaderConstantF(0, halfPixel, 1);
         device->SetPixelShader(shader);
         const Vertex quad[4] = {{-1.f, 1.f, 0.f, 0.f, 0.f},
                                 {1.f, 1.f, 0.f, 1.f, 0.f},
@@ -567,6 +697,143 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
             g_occludedFrame = g_lastFrame;
     }
 
+    // The finish, after the engine's post filter: the glow, then sharpening.
+    void Finish(IDirect3DDevice9* device, IDirect3DSurface9* scene, const Fxaa::Originals& o, float sharpness,
+                float glow)
+    {
+        if (glow > 0.f)
+            for (int i = 0; i < BLOOM_LEVELS; ++i)
+            {
+                g_bloomWidth[i] = std::max(1u, g_width >> (i + 1));
+                g_bloomHeight[i] = std::max(1u, g_height >> (i + 1));
+                if (!g_bloom[i] &&
+                    (FAILED(device->CreateTexture(g_bloomWidth[i], g_bloomHeight[i], 1, D3DUSAGE_RENDERTARGET,
+                                                  D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &g_bloom[i], nullptr)) ||
+                     FAILED(g_bloom[i]->GetSurfaceLevel(0, &g_bloomSurface[i]))))
+                {
+                    Free(g_bloom[i]);
+                    glow = 0.f;
+                    break;
+                }
+            }
+
+        g_state->Capture();
+        IDirect3DSurface9* target = nullptr;
+        IDirect3DSurface9* depthSurface = nullptr;
+        device->GetRenderTarget(0, &target);
+        device->GetDepthStencilSurface(&depthSurface);
+        device->SetDepthStencilSurface(nullptr);
+        device->SetVertexShader(g_vertex);
+        device->SetFVF(D3DFVF_XYZ | D3DFVF_TEX1);
+        device->SetRenderState(D3DRS_ZENABLE, FALSE);
+        device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+        device->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+        device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+        device->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+        device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+        device->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+        device->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
+        device->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+        device->SetRenderState(D3DRS_FOGENABLE, FALSE);
+        for (DWORD stage = 1; stage < 4; ++stage)
+            o.SetTexture(device, stage, nullptr);
+
+        if (glow > 0.f)
+        {
+            // Down: the bright part at half size, then halved again and again.
+            for (int i = 0; i < BLOOM_LEVELS; ++i)
+            {
+                const UINT sw = i ? g_bloomWidth[i - 1] : g_width, sh = i ? g_bloomHeight[i - 1] : g_height;
+                const float step[4] = {0.5f / sw * 2.f, 0.5f / sh * 2.f, i ? 0.f : 1.f, 1.f};
+                device->SetPixelShaderConstantF(8, step, 1);
+                LinearSampler(device, o, 0, i ? static_cast<IDirect3DBaseTexture9*>(g_bloom[i - 1]) : g_copy);
+                Pass(device, g_bloomSurface[i], g_bloomDownShader, g_bloomWidth[i], g_bloomHeight[i]);
+            }
+            // Up: each smaller copy laid on the one above it, the wider rings a little fainter.
+            device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+            device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+            device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+            device->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+            for (int i = BLOOM_LEVELS - 2; i >= 0; --i)
+            {
+                o.SetTexture(device, 0, nullptr); // the target was the source of the pass before
+                const float step[4] = {1.f / g_bloomWidth[i + 1], 1.f / g_bloomHeight[i + 1], 0.f, 0.8f};
+                device->SetPixelShaderConstantF(8, step, 1);
+                LinearSampler(device, o, 0, g_bloom[i + 1]);
+                Pass(device, g_bloomSurface[i], g_bloomUpShader, g_bloomWidth[i], g_bloomHeight[i]);
+            }
+            device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+        }
+
+        const float finish[4] = {1.f / g_width, 1.f / g_height, sharpness, glow * 0.35f};
+        device->SetPixelShaderConstantF(8, finish, 1);
+        Sampler(device, o, 0, g_copy);
+        LinearSampler(device, o, 3, glow > 0.f ? g_bloom[0] : nullptr);
+        Pass(device, scene, g_finishShader);
+
+        for (DWORD stage = 0; stage < 4; ++stage)
+            o.SetTexture(device, stage, nullptr);
+        device->SetRenderTarget(0, target);
+        device->SetDepthStencilSurface(depthSurface);
+        Free(target);
+        Free(depthSurface);
+        g_state->Apply();
+    }
+
+    // --- The engine's post filter (ZPostFilterWintelD3D in ReHitman) ------------------------
+    // Its Update draws, on the scene, the level's colour curves, its blur of the distance, its
+    // glow, its trail of the last frames and its noise, then the scene is finished: the HUD
+    // comes after. Requiem's finish goes right after it.
+    //   +0x10 m_fDepthBlur (verified by SetDepthBlurriness), +0x14 m_fLastBlur,
+    //   +0x18 m_fLastBlendAmountLastBuffer, +0x30 m_fFinishBlendAmount, +0x38 m_fFinishBlur,
+    //   +0x58 m_fNoiseScale, +0x70 m_fBloomAmount, +0x74 m_fBloomBlurriness,
+    //   +0x78 m_fHeatShimmerSpeed (verified by SetHeatShimmerSpeed).
+    using FnUpdate = void(__fastcall*)(void* self, void* edx, void* view);
+    FnUpdate o_Update = nullptr;
+
+    float Field(void* self, size_t offset)
+    {
+        return *reinterpret_cast<float*>(static_cast<uint8_t*>(self) + offset);
+    }
+
+    void DescribeEngineFilter(void* self)
+    {
+        static float last[8] = {-1.f};
+        static const size_t OFFSETS[8] = {0x10, 0x14, 0x18, 0x30, 0x38, 0x58, 0x70, 0x74};
+        bool changed = false;
+        for (int i = 0; i < 8; ++i)
+            if (std::fabs(Field(self, OFFSETS[i]) - last[i]) > 0.01f)
+                changed = true;
+        static DWORD lastLog = 0;
+        if (!changed || GetTickCount() - lastLog < 2000)
+            return;
+        lastLog = GetTickCount();
+        for (int i = 0; i < 8; ++i)
+            last[i] = Field(self, OFFSETS[i]);
+        Log::Write("Engine post filter: distance blur %.2f, trail %.2f (blur %.2f), finish %.2f (blur %.2f), "
+                   "noise %.2f, glow %.2f (blur %.2f)",
+                   last[0], last[2], last[1], last[3], last[4], last[5], last[6], last[7]);
+    }
+
+    void __fastcall h_Update(void* self, void* edx, void* view)
+    {
+        const Settings& s = Config::Get();
+        const bool mission = Player::InMission();
+        float* distanceBlur = reinterpret_cast<float*>(static_cast<uint8_t*>(self) + 0x10);
+        const float kept = *distanceBlur;
+        const bool cut = mission && !s.engineBlur;
+        if (mission)
+            DescribeEngineFilter(self);
+        if (cut)
+            *distanceBlur = 0.f;
+        if (!(mission && s.postTest == "noengine")) // test view: the scene without the engine's filter
+            o_Update(self, edx, view);
+        if (cut)
+            *distanceBlur = kept;
+        if (mission)
+            Post::AfterFilter();
+    }
+
     bool CanReadDepth(IDirect3DDevice9* device)
     {
         if (g_intz >= 0)
@@ -660,6 +927,61 @@ void Post::BeforeCopy(IDirect3DDevice9* device, IDirect3DSurface9* source, unsig
         Draw(device, source, depth, originals);
         g_appliedFrame = frame;
     }
+}
+
+bool Post::Install()
+{
+    const Pattern::Region image = Pattern::GameImage();
+    void* const* table = Pattern::Vtable(image, "ZPostFilterWintelD3D");
+    if (!table)
+    {
+        Log::Write("Post: the engine's post filter not found: no sharpening nor glow");
+        return false;
+    }
+    // Slot 2: Update(ZRenderViewBase*), after the destructor and Flush.
+    MH_STATUS st = MH_CreateHook(table[2], reinterpret_cast<void*>(&h_Update), reinterpret_cast<void**>(&o_Update));
+    if (st == MH_OK)
+        st = MH_EnableHook(table[2]);
+    Log::Write("Hook %-34s %s (%s)", "ZPostFilterWintelD3D::Update", st == MH_OK ? "installed" : "FAILED",
+               MH_StatusToString(st));
+    return st == MH_OK;
+}
+
+void Post::AfterFilter()
+{
+    const Settings& s = Config::Get();
+    const unsigned long long frame = Render::Get().frames;
+    const float sharpness = s.sharpen ? std::clamp(s.sharpenStrength, 0, 100) / 100.f : 0.f;
+    const float glow = s.bloom ? std::clamp(s.bloomStrength, 0, 200) / 100.f : 0.f;
+    IDirect3DDevice9* device = Render::Get().device;
+    if (g_failed || !device || frame == g_finishedFrame || (sharpness <= 0.f && glow <= 0.f) ||
+        s.postTest == "ao" || s.postTest == "depth")
+        return;
+    g_finishedFrame = frame;
+    const float shown = s.postTest == "glow" ? -1.f : sharpness;
+
+    // The scene: the target the engine's post filter has just finished drawing into.
+    IDirect3DSurface9* scene = nullptr;
+    IDirect3DSurface9* backBuffer = nullptr;
+    D3DSURFACE_DESC desc{}, screen{};
+    const bool ok = SUCCEEDED(device->GetRenderTarget(0, &scene)) && scene && SUCCEEDED(scene->GetDesc(&desc)) &&
+                    SUCCEEDED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &backBuffer)) &&
+                    SUCCEEDED(backBuffer->GetDesc(&screen)) && desc.Width == screen.Width &&
+                    desc.Height == screen.Height && desc.MultiSampleType == D3DMULTISAMPLE_NONE;
+    Free(backBuffer);
+    const Fxaa::Originals o = Render::Originals();
+    if (ok && Prepare(device, desc) &&
+        SUCCEEDED(o.StretchRect(device, scene, nullptr, g_copySurface, nullptr, D3DTEXF_NONE)))
+    {
+        static bool logged = false;
+        if (!logged)
+        {
+            logged = true;
+            Log::Write("Post: sharpening and glow after the engine's post filter (%ux%u)", desc.Width, desc.Height);
+        }
+        Finish(device, scene, o, shown, glow);
+    }
+    Free(scene);
 }
 
 void Post::BeforeReset()
