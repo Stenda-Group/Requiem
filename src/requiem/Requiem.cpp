@@ -17,6 +17,7 @@
 #include "Player.h"
 #include "Post.h"
 #include "Actors.h"
+#include "GameText.h"
 #include "Arsenal.h"
 #include "Awareness.h"
 #include "Rating.h"
@@ -120,6 +121,7 @@ extern "C" __declspec(dllexport) void __cdecl RequiemStart()
     Post::Install();
     Muffle::Install();
     Actors::Install();
+    GameText::Install();
     Awareness::Install();
     Rating::Install();
     Developer::Install();

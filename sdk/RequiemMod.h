@@ -142,7 +142,19 @@ typedef struct RequiemSuit
     char key[64];      /* "ChileanGuard": the suit's name without "HMAS_" nor its number, every variant of a uniform alike */
     char label[96];    /* readable: "Chilean guard" */
     char name[128];    /* the level's own: "Clothbundles!HMAS_ChileanGuard_03" */
+    char title[64];    /* the game's own name for them, in the game's language: "Garde" ("" if it has none) */
 } RequiemSuit;
+
+/* Who an actor is (version 3). */
+typedef struct RequiemIdentity
+{
+    char name[64];     /* "Manuel Delgado": the game's own for a target its briefing names (in the game's
+                          language), else a first and last name drawn from the people of the place, the
+                          same every time the mission is played */
+    int fromGame;      /* 1: the game's own name; 0: a drawn one */
+    int female;        /* 1 if the names of the model and its clothes say so (a guess) */
+    int target;        /* his number among the mission's own targets (1-6); 0 if he is not one */
+} RequiemIdentity;
 
 /* How an actor died (version 3), as far as the game says it. */
 typedef struct RequiemDeath
@@ -224,6 +236,11 @@ typedef struct RequiemApi
     int (*ActorDeath)(void* handle, RequiemDeath* out);
     /* The mission's counts; 0 outside a mission. */
     int (*Rating)(RequiemRating* out);
+    /* Who that actor is; 0 if the handle is not an actor of the mission. */
+    int (*ActorIdentity)(void* handle, RequiemIdentity* out);
+    /* A text of the game, in the language it is installed in (UTF-8): base "AllLevels/Actions",
+       key "ActionKill" gives "Tuer" in French. 0 if the game has no such text. */
+    int (*GameText)(const char* base, const char* key, char* out, int size);
 
     /* --- Version 3, Drawing: only from OnHud. Pixels of the game's window, from its top left. --- */
 
@@ -239,6 +256,9 @@ typedef struct RequiemApi
     void (*DrawLine)(float x0, float y0, float x1, float y1, uint32_t color, float thickness);
     /* thickness 0: a filled disc. */
     void (*DrawCircle)(float x, float y, float radius, uint32_t color, float thickness);
+    /* Where a point of the world (an actor's pos) is on the screen, in pixels; 0 if it is behind the
+       camera. The point may lie outside the screen: compare with ScreenSize. */
+    int (*WorldToScreen)(const float pos[3], float out[2]);
 
     /* --- Version 3, Menu: only from OnMenu, in Requiem's own style. Labels are ids too: keep
        them unique within the tab. --- */

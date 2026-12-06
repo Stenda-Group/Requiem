@@ -38,4 +38,8 @@ namespace Mods
     // Some mod draws on the screen (OnHud); called while Requiem draws its own HUD.
     bool WantsHud();
     void Hud(float seconds);
+
+    // Who an actor of the mission is ("Manuel Delgado", or a drawn name): what the SDK's
+    // ActorIdentity gives, for the menu's own lists. path: his name in the level.
+    std::string ActorName(void* actor, const char* path);
 }

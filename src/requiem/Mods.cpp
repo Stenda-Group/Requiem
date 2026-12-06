@@ -2,6 +2,8 @@
 #include "Actors.h"
 #include "Awareness.h"
 #include "Game.h"
+#include "GameText.h"
+#include "Identity.h"
 #include "Log.h"
 #include "Overlay.h"
 #include "Player.h"
@@ -169,6 +171,11 @@ namespace
     // An object's own geometry (+4) carries its name ("Clothbundles!HMAS_ChileanGuard_03").
     constexpr uint32_t BASE_GEOM = 0x4;
     constexpr uint32_t GEOM_NAME = 0x6C;
+    // ZHM3HmAs::ExtraOptionName, a ZRTString ("/ClothNames/M01_ChileanGuard"): the key of the
+    // clothes' name in the game's texts, as "Take clothes" shows it. Its object holds the text
+    // after a header of 12 bytes.
+    constexpr uint32_t SUIT_TITLE_KEY = 0x9C;
+    constexpr uint32_t RTSTRING_TEXT = 0xC;
 
     template <typename T>
     bool Read(const void* address, T& out)
@@ -203,6 +210,41 @@ namespace
             out[0] = 0;
             return false;
         }
+    }
+
+    bool CopyText(const char* text, char* out, size_t size)
+    {
+        out[0] = 0;
+        if (!text)
+            return false;
+        __try
+        {
+            size_t i = 0;
+            for (; i + 1 < size && text[i]; ++i)
+                out[i] = text[i];
+            out[i] = 0;
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            out[0] = 0;
+            return false;
+        }
+    }
+
+    // The clothes' name in the game's own words ("Garde"), from the key they carry.
+    void SuitTitle(const void* suit, char* out, size_t size)
+    {
+        out[0] = 0;
+        const uint8_t* object = nullptr;
+        char key[160];
+        if (!Read(static_cast<const uint8_t*>(suit) + SUIT_TITLE_KEY, object) || !object ||
+            !CopyText(reinterpret_cast<const char*>(object + RTSTRING_TEXT), key, sizeof(key)) ||
+            !std::strstr(key, "ClothNames"))
+            return;
+        std::string title;
+        if (GameText::Get("AllLevels", key, title))
+            strncpy_s(out, size, title.c_str(), _TRUNCATE);
     }
 
     // A mod's handle is only read if it is one of the mission's actors (the list of this frame).
@@ -320,7 +362,17 @@ namespace
         Actors::Readable(key.c_str(), key.size(), out->label, sizeof(out->label));
         if (!out->label[0])
             strncpy_s(out->label, key.c_str(), _TRUNCATE);
+        SuitTitle(suit, out->title, sizeof(out->title));
         return true;
+    }
+
+    // "M01\\M01_main.gms" gives "M01".
+    std::string MissionOfScene(const std::string& scene)
+    {
+        if (scene.size() >= 3 && (scene[0] == 'M' || scene[0] == 'm') && std::isdigit(static_cast<unsigned char>(scene[1])) &&
+            std::isdigit(static_cast<unsigned char>(scene[2])))
+            return "M" + scene.substr(1, 2);
+        return {};
     }
 
     int ApiLevelTargets(void** out, int max)
@@ -338,6 +390,65 @@ namespace
             ++count;
         }
         return count;
+    }
+
+    // Who an actor is, from his name in the level (the caller knows the actor is one of the mission's).
+    Identity::Info IdentityOf(void* handle, const std::string& path)
+    {
+        char suitName[128] = {};
+        uint32_t ref = 0;
+        if (Read(static_cast<const uint8_t*>(handle) + ACTOR_SUIT, ref) && ref)
+            if (const void* suit = Awareness::Object(ref))
+            {
+                const uint8_t* base = nullptr;
+                if (Read(static_cast<const uint8_t*>(suit) + BASE_GEOM, base))
+                    CopyName(base, suitName, sizeof(suitName));
+            }
+        int target = 0;
+        if (const uint8_t* level = LevelControl())
+            for (int i = 0; i < 6 && !target; ++i)
+            {
+                uint32_t slot = 0;
+                if (Read(level + LEVEL_TARGETS + i * 4, slot) && slot && Awareness::Object(slot) == handle)
+                    target = i + 1;
+            }
+        return Identity::Of(MissionOfScene(Player::SceneName()), path, suitName, target);
+    }
+
+    int ApiActorIdentity(void* handle, RequiemIdentity* out)
+    {
+        if (!out)
+            return 0;
+        std::memset(out, 0, sizeof(*out));
+        if (!KnownActor(handle) || !Player::InMission())
+            return 0;
+        std::string path;
+        for (const Actors::Info& info : Actors::Snapshot())
+            if (info.actor == handle)
+            {
+                path = info.name;
+                break;
+            }
+        if (path.empty())
+            return 0;
+        const Identity::Info who = IdentityOf(handle, path);
+        strncpy_s(out->name, who.name.c_str(), _TRUNCATE);
+        out->fromGame = who.fromGame ? 1 : 0;
+        out->female = who.female ? 1 : 0;
+        out->target = who.target;
+        return 1;
+    }
+
+    int ApiGameText(const char* base, const char* key, char* out, int size)
+    {
+        if (!out || size <= 0)
+            return 0;
+        out[0] = 0;
+        std::string text;
+        if (!GameText::Get(base, key, text))
+            return 0;
+        strncpy_s(out, size_t(size), text.c_str(), _TRUNCATE);
+        return 1;
     }
 
     int ApiHitmanSuit(RequiemSuit* out)
@@ -551,6 +662,13 @@ namespace
     }
 }
 
+std::string Mods::ActorName(void* actor, const char* path)
+{
+    if (!actor || !path || !path[0] || !Player::InMission())
+        return {};
+    return IdentityOf(actor, path).name;
+}
+
 void Mods::Load()
 {
     g_api.version = REQUIEM_API_VERSION;
@@ -577,6 +695,8 @@ void Mods::Load()
     g_api.ActorSuit = &ApiActorSuit;
     g_api.ActorDeath = &ApiActorDeath;
     g_api.Rating = &ApiRating;
+    g_api.ActorIdentity = &ApiActorIdentity;
+    g_api.GameText = &ApiGameText;
     Overlay::ModApi(g_api); // scene, language, drawing and menu
 
     const std::wstring folder = Game::RequiemFolder() + L"\\mods";

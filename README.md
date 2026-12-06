@@ -39,7 +39,7 @@
 - 🚀 **A launcher** — install, update, settings and mods in one window, in five languages.
 - 📸 **Photo mode** — the game stands still and the camera flies free: focal length, tilt, depth of field, filters, exposure, vignette, grain and cinema bars; a PNG without the interface.
 - 🎛️ **An in-game menu** — player options, no clip that flies where you look and free camera (the view stays inside the level, never in the white void), every mission unlocked, places remembered per mission, and a Developer tab with the engine's wireframe view.
-- 🔌 **Mods** as plain DLLs, with a [one-header SDK](sdk/RequiemMod.h): the game's events, its people, what they make of 47, how they die, a HUD of their own and a tab in the F9 menu. For example [RouletteBM](https://github.com/Stenda-Group/RouletteBM), contracts drawn at random.
+- 🔌 **Mods** as plain DLLs, with a [one-header SDK](sdk/RequiemMod.h): the game's events, its people and who they are, what they make of 47, how they die, a HUD of their own and a tab in the F9 menu. For example [RouletteBM](https://github.com/Stenda-Group/RouletteBM), contracts drawn at random.
 
 ## Install
 

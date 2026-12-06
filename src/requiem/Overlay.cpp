@@ -980,7 +980,8 @@ namespace
             return false;
         if (!g_actorFilter[0])
             return true;
-        std::string text = std::string(a.label) + '\n' + a.group + '\n' + a.name, filter = g_actorFilter;
+        std::string text = Mods::ActorName(a.actor, a.name) + '\n' + a.label + '\n' + a.group + '\n' + a.name,
+                    filter = g_actorFilter;
         for (char& c : text)
             c = char(tolower(static_cast<unsigned char>(c)));
         for (char& c : filter)
@@ -1061,8 +1062,11 @@ namespace
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
                 ImGui::PushID(a.actor);
-                if (ImGui::Selectable(a.label[0] ? a.label : "(no name)", a.actor == g_selectedActor,
-                                      ImGuiSelectableFlags_SpanAllColumns))
+                const std::string who = Mods::ActorName(a.actor, a.name);
+                char shown[200];
+                sprintf_s(shown, "%s%s%s", who.c_str(), who.empty() ? "" : "  ",
+                          a.label[0] ? a.label : (who.empty() ? "(no name)" : ""));
+                if (ImGui::Selectable(shown, a.actor == g_selectedActor, ImGuiSelectableFlags_SpanAllColumns))
                     g_selectedActor = a.actor;
                 if (a.group[0] && ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", a.group);
@@ -1750,6 +1754,33 @@ namespace
 
 namespace
 {
+    // Once per mission, a few seconds in: every actor's identity is worked out, so that the
+    // log says who the targets are (Identity writes them), seen or not.
+    void NoteIdentities(float dt)
+    {
+        static std::string scene;
+        static float waited = 0.f;
+        if (!Player::InMission())
+        {
+            scene.clear();
+            waited = 0.f;
+            return;
+        }
+        const std::string now = Player::SceneName();
+        if (now == scene)
+            return;
+        waited += dt;
+        if (waited < 5.f)
+            return;
+        const std::vector<Actors::Info> all = Actors::Snapshot();
+        if (all.empty())
+            return;
+        for (const Actors::Info& a : all)
+            Mods::ActorName(a.actor, a.name);
+        scene = now;
+        waited = 0.f;
+    }
+
     // Each actor's name over his head, drawn behind Requiem's windows: the game's camera
     // (FreeCam::View: rows forward, up, right) and the projection of its view (Display).
     void ActorLabels()
@@ -1780,8 +1811,12 @@ namespace
             const float y = (d[0] * cm[3] + d[1] * cm[4] + d[2] * cm[5]) / z * sy;
             if (std::fabs(x) > 1.1f || std::fabs(y) > 1.1f)
                 continue;
-            char text[160];
-            sprintf_s(text, "%s  %s  %.0f m", a.label[0] ? a.label : a.ShortName(), Actors::KindName(a.kind), a.distance);
+            char text[200];
+            const std::string who = Mods::ActorName(a.actor, a.name);
+            if (!who.empty())
+                sprintf_s(text, "%s  %s  %.0f m", who.c_str(), Actors::KindName(a.kind), a.distance);
+            else
+                sprintf_s(text, "%s  %s  %.0f m", a.label[0] ? a.label : a.ShortName(), Actors::KindName(a.kind), a.distance);
             const ImVec2 size = ImGui::CalcTextSize(text);
             const ImVec2 at(std::floor(screen.x * 0.5f * (1.f + x) - size.x * 0.5f),
                             std::floor(screen.y * 0.5f * (1.f - y) - size.y));
@@ -2552,6 +2587,7 @@ void Overlay::Draw(IDirect3DDevice9* device)
     g_toastTime = std::max(0.f, g_toastTime - dt);
     g_noticeTime = std::max(0.f, g_noticeTime - dt);
 
+    NoteIdentities(dt);
     ActorLabels();
     Enforcers();
     StatusHud(dt);
@@ -2685,6 +2721,24 @@ namespace
             list->AddCircle(ImVec2(x, y), radius, ModColor(color), 0, thickness);
     }
 
+    // The same projection as the names over the actors' heads (ActorLabels).
+    int ApiWorldToScreen(const float pos[3], float out[2])
+    {
+        float cm[9], cp[3], sx = 0.f, sy = 0.f;
+        if (!pos || !out || !FreeCam::View(cm, cp) || !Display::Projection(sx, sy))
+            return 0;
+        const float d[3] = {pos[0] - cp[0], pos[1] - cp[1], pos[2] - cp[2]};
+        const float z = d[0] * cm[0] + d[1] * cm[1] + d[2] * cm[2];
+        if (z < 10.f)
+            return 0;
+        const float x = (d[0] * cm[6] + d[1] * cm[7] + d[2] * cm[8]) / z * sx;
+        const float y = (d[0] * cm[3] + d[1] * cm[4] + d[2] * cm[5]) / z * sy;
+        const ImVec2 screen = ImGui::GetIO().DisplaySize;
+        out[0] = screen.x * 0.5f * (1.f + x);
+        out[1] = screen.y * 0.5f * (1.f - y);
+        return 1;
+    }
+
     void ApiMenuSection(const char* title)
     {
         SectionTitle(title ? title : "");
@@ -2797,6 +2851,7 @@ void Overlay::ModApi(RequiemApi& api)
     api.DrawRect = &ApiDrawRect;
     api.DrawLine = &ApiDrawLine;
     api.DrawCircle = &ApiDrawCircle;
+    api.WorldToScreen = &ApiWorldToScreen;
     api.MenuSection = &ApiMenuSection;
     api.MenuNote = &ApiMenuNote;
     api.MenuText = &ApiMenuText;
