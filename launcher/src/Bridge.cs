@@ -86,7 +86,7 @@ namespace Requiem.Launcher
                     if (Game.Running())
                         throw new BridgeError("game_running");
                     Audio.Apply(); // a setting changed by hand, an update: the files follow
-                    Shell.Open("steam://rungameid/" + Game.STEAM_APP);
+                    Game.Start(); // through Steam for Steam's copy, else from the game folder
                     return true;
                 case "pickFolder":
                     return PickFolder();

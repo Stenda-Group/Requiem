@@ -6,7 +6,7 @@
 
 ![Version](https://img.shields.io/badge/version-0.1.3-d7141e?style=for-the-badge&labelColor=111113)
 ![Game](https://img.shields.io/badge/Hitman-Blood%20Money-d7141e?style=for-the-badge&labelColor=111113)
-![Platform](https://img.shields.io/badge/Windows-Steam-f2f2f2?style=for-the-badge&labelColor=111113)
+![Platform](https://img.shields.io/badge/Windows-Steam%20%7C%20GOG-f2f2f2?style=for-the-badge&labelColor=111113)
 
 **Hitman: Blood Money, made for today's PCs — without touching a single game file.**
 
@@ -45,6 +45,11 @@
 
 1. Download the [latest release](../../releases/latest) and unzip it into the game folder.
 2. Start **`Requiem.exe`**, then **Play**.
+
+The launcher finds the game in Steam and GOG (installer or Galaxy); otherwise, **Change** picks its folder.
+Requiem is made on the Steam build (26089). Other builds, such as GOG's, are marked *untested*: they install
+and play, and whatever Requiem cannot find in them is left out (`Requiem\requiem.log` says what). Their
+executable's SHA-256 is written to `%LOCALAPPDATA%\Requiem\launcher.log`: please add it to an issue.
 
 To uninstall, delete `Requiem.exe`, `nvCPL.dll`, `dsound.dll`, `dsoal-aldrv.dll`, `alsoft.ini` and the `Requiem` folder.
 

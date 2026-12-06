@@ -48,7 +48,7 @@ const Sample = {
   made: 0,
   mods: [{ name: 'ExampleMod', file: 'ExampleMod.dll', enabled: true, description: 'Requiem SDK example mod', version: '0.1.0' }],
   state() {
-    return { launcher: '0.1.1', found: true, steam: true, folder: 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Hitman Blood Money',
+    return { launcher: '0.1.1', found: true, launch: 'steam', folder: 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Hitman Blood Money',
       store: 'Steam', number: 26089, supported: true, running: false, installed: '0.1.0', textures: this.made,
       language: this.language, systemLanguage: (navigator.language || 'en').slice(0, 2), hd: { busy: false, upscaler: this.made > 0, made: this.made } };
   },
@@ -360,16 +360,19 @@ function renderState() {
   const chips = [];
   if (s.found === false) {
     $('#game-build').textContent = t('game.notFound');
-    $('#game-folder').textContent = t(s.steam ? 'game.noSteamLibrary' : 'game.noSteam');
+    $('#game-folder').textContent = t('game.noLibrary');
     foot.classList.add('bad'); status = 'foot.notFound';
   } else if (s.found) {
-    $('#game-build').textContent = s.store ? t('game.build', { store: s.store, number: s.number }) : t('game.unknownBuild');
+    $('#game-build').textContent = s.number ? t('game.build', { store: s.store, number: s.number })
+      : s.store ? t('game.storeUnknownBuild', { store: s.store }) : t('game.unknownBuild');
     $('#game-folder').textContent = s.folder;
-    chips.push(s.supported ? chip('chip.supported', 'green') : chip('chip.unsupported', 'red'));
+    // an executable Requiem does not know is not refused: "untested", its hash in launcher.log
+    chips.push(s.supported ? chip('chip.supported', 'green') : s.untested ? chip('chip.untested', 'amber') : chip('chip.unsupported', 'red'));
     if (s.running) chips.push(chip('chip.running', 'amber'));
-    if (!s.supported) { foot.classList.add('bad'); status = 'foot.unsupported'; }
+    if (!playable(s)) { foot.classList.add('bad'); status = 'foot.unsupported'; }
     else if (s.running) { foot.classList.add('warn'); status = 'foot.running'; }
     else if (!s.installed) { foot.classList.add('warn'); status = 'foot.notInstalled'; }
+    else if (s.untested) { foot.classList.add('warn'); status = 'foot.untested'; }
     else { foot.classList.add('ok'); status = 'foot.ready'; }
   }
   footText.textContent = t(status);
@@ -381,13 +384,16 @@ function renderState() {
   countTo($('#tex-count'), s.textures || 0);
 
   const play = $('#play');
-  play.disabled = busy || !s.found || !s.supported || !s.installed || s.running;
-  $('#play-hint').textContent = t(s.running ? 'home.running' : 'home.viaSteam');
+  play.disabled = busy || !s.found || !playable(s) || !s.installed || s.running;
+  // how the game starts: through Steam, else straight from its folder (GOG)
+  $('#play-hint').textContent = s.running ? t('home.running') : s.launch === 'direct' ? (s.store || t('home.direct')) : t('home.viaSteam');
   $('#settings-lock').classList.toggle('hidden', !s.running);
   $('#settings').classList.toggle('locked', !!s.running);
   renderRelease();
 }
 
+// The known build, or one Requiem does not know yet (GOG's, a retail copy): tried, not refused.
+const playable = s => !!(s.supported || s.untested);
 // A generation runs in the launcher, whoever started it (this page may have been reloaded).
 const hdBusy = () => !!(state.hd && state.hd.busy);
 const hdMissing = () => !!(hd && !hd.error && hd.todo > 0);
@@ -406,11 +412,11 @@ function renderRelease() {
   }
   $('#rq-chips').innerHTML = rq.join('');
   let label = null, task = null;
-  if (s.found && s.supported && !latest.error && latest.installable) {
+  if (s.found && playable(s) && !latest.error && latest.installable) {
     if (!s.installed) { label = t('home.install', { v: latest.version }); task = 'install'; }
     else if (newer(latest.version, s.installed)) { label = t('home.update', { v: latest.version }); task = 'install'; }
   }
-  if (!label && s.found && s.supported && s.installed && hdMissing() && !hdBusy()) { label = t('home.getPack'); task = 'hd'; }
+  if (!label && s.found && playable(s) && s.installed && hdMissing() && !hdBusy()) { label = t('home.getPack'); task = 'hd'; }
   primary.dataset.task = task || '';
   primary.classList.toggle('hidden', !label);
   primary.classList.toggle('accent', !!label);
@@ -498,7 +504,7 @@ $('#play').addEventListener('click', async () => {
   play.classList.remove('fired'); void play.offsetWidth; play.classList.add('fired');
   try {
     await call('play');
-    toast(t('toast.starting'), 'good');
+    toast(t(state.launch === 'direct' ? 'toast.startingDirect' : 'toast.starting'), 'good');
     play.disabled = true;
     setTimeout(refresh, 4000);
   } catch (e) { toast(e.message); }
