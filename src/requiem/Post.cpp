@@ -312,13 +312,24 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
     // distance, its glow): contrast adaptive sharpening, after AMD's FidelityFX CAS (sharpens
     // where the texture is soft, less where it already has contrast, so edges do not ring),
     // then the glow added.
+    // The level's colour filter is dosed first: the scene as it was before the engine's filter,
+    // mixed with what the filter made of it.
     //   c8: 1 / width, 1 / height, sharpening (0..1), glow strength.
+    //   c9: how much of the level's filter is kept (1: all of it).
     const char* FINISH_SHADER = R"(
 sampler2D sceneMap : register(s0);
+sampler2D beforeMap : register(s1);
 sampler2D glowMap : register(s3);
 float4 finish : register(c8);
+float4 dose : register(c9);
 
-float3 At(float2 uv) { return tex2Dlod(sceneMap, float4(uv, 0, 0)).rgb; }
+float3 At(float2 uv)
+{
+    float3 c = tex2Dlod(sceneMap, float4(uv, 0, 0)).rgb;
+    if (dose.x < 0.999)
+        c = lerp(tex2Dlod(beforeMap, float4(uv, 0, 0)).rgb, c, dose.x);
+    return c;
+}
 
 float4 main(float2 uv : TEXCOORD0) : COLOR
 {
@@ -401,6 +412,12 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
     IDirect3DSurface9* g_bloomSurface[BLOOM_LEVELS] = {};
     UINT g_bloomWidth[BLOOM_LEVELS] = {}, g_bloomHeight[BLOOM_LEVELS] = {};
     unsigned long long g_finishedFrame = 0;     // the last frame the finish was drawn on
+    IDirect3DTexture9* g_before = nullptr;      // the scene as the engine's filter received it
+    IDirect3DSurface9* g_beforeSurface = nullptr;
+    unsigned long long g_beforeFrame = 0;       // the frame g_before was kept on
+    bool g_inEngineFilter = false;              // inside ZPostFilterWintelD3D::Update
+    bool g_gameEffect = false;                  // the engine's filter shows an effect (trail, finish)
+    float g_dose = 1.f;                         // how much of the level's filter is kept, eased
     IDirect3DVertexShader9* g_vertex = nullptr;
     IDirect3DStateBlock9* g_state = nullptr;
     IDirect3DDevice9* g_device = nullptr;
@@ -482,6 +499,9 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
             Free(g_bloomSurface[i]);
             Free(g_bloom[i]);
         }
+        Free(g_beforeSurface);
+        Free(g_before);
+        g_beforeFrame = 0;
     }
 
     bool Prepare(IDirect3DDevice9* device, const D3DSURFACE_DESC& desc)
@@ -497,6 +517,8 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
             g_photo[0] = g_photo[1] = nullptr;
             g_photoSurface[0] = g_photoSurface[1] = nullptr;
             g_bloomDownShader = g_bloomUpShader = g_finishShader = nullptr;
+            g_before = nullptr;
+            g_beforeSurface = nullptr;
             for (int i = 0; i < BLOOM_LEVELS; ++i)
             {
                 g_bloom[i] = nullptr;
@@ -699,7 +721,7 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
 
     // The finish, after the engine's post filter: the glow, then sharpening.
     void Finish(IDirect3DDevice9* device, IDirect3DSurface9* scene, const Fxaa::Originals& o, float sharpness,
-                float glow)
+                float glow, float kept)
     {
         if (glow > 0.f)
             for (int i = 0; i < BLOOM_LEVELS; ++i)
@@ -766,8 +788,11 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
         }
 
         const float finish[4] = {1.f / g_width, 1.f / g_height, sharpness, glow * 0.35f};
+        const float dose[4] = {kept, 0.f, 0.f, 0.f};
         device->SetPixelShaderConstantF(8, finish, 1);
+        device->SetPixelShaderConstantF(9, dose, 1);
         Sampler(device, o, 0, g_copy);
+        Sampler(device, o, 1, kept < 0.999f ? g_before : nullptr);
         LinearSampler(device, o, 3, glow > 0.f ? g_bloom[0] : nullptr);
         Pass(device, scene, g_finishShader);
 
@@ -826,8 +851,13 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
             DescribeEngineFilter(self);
         if (cut)
             *distanceBlur = 0.f;
+        // The trail of the last frames and the "finish" are off in ordinary play: on, they are an
+        // effect of the game (death, a blow, a drug), which keeps the whole filter.
+        g_gameEffect = mission && (std::fabs(Field(self, 0x18)) > 0.001f || std::fabs(Field(self, 0x30)) > 0.001f);
+        g_inEngineFilter = true;
         if (!(mission && s.postTest == "noengine")) // test view: the scene without the engine's filter
             o_Update(self, edx, view);
+        g_inEngineFilter = false;
         if (cut)
             *distanceBlur = kept;
         if (mission)
@@ -954,7 +984,16 @@ void Post::AfterFilter()
     const float sharpness = s.sharpen ? std::clamp(s.sharpenStrength, 0, 100) / 100.f : 0.f;
     const float glow = s.bloom ? std::clamp(s.bloomStrength, 0, 200) / 100.f : 0.f;
     IDirect3DDevice9* device = Render::Get().device;
-    if (g_failed || !device || frame == g_finishedFrame || (sharpness <= 0.f && glow <= 0.f) ||
+    // The level's filter: eased towards its dose (half a second), all of it during a game effect
+    // or when the scene before it was not kept this frame.
+    static DWORD lastTick = GetTickCount();
+    const DWORD now = GetTickCount();
+    const float dt = std::min(0.1f, (now - lastTick) / 1000.f);
+    lastTick = now;
+    const float wanted = g_gameEffect ? 1.f : std::clamp(s.levelFilter, 0, 100) / 100.f;
+    g_dose += std::clamp(wanted - g_dose, -dt * 2.f, dt * 2.f);
+    const float kept = g_beforeFrame == frame ? g_dose : 1.f;
+    if (g_failed || !device || frame == g_finishedFrame || (sharpness <= 0.f && glow <= 0.f && kept >= 0.999f) ||
         s.postTest == "ao" || s.postTest == "depth")
         return;
     g_finishedFrame = frame;
@@ -979,9 +1018,26 @@ void Post::AfterFilter()
             logged = true;
             Log::Write("Post: sharpening and glow after the engine's post filter (%ux%u)", desc.Width, desc.Height);
         }
-        Finish(device, scene, o, shown, glow);
+        Finish(device, scene, o, shown, glow, kept);
     }
     Free(scene);
+}
+
+void Post::AfterCopies(IDirect3DDevice9* device, IDirect3DSurface9* source, unsigned long long frame,
+                       const Fxaa::Originals& o)
+{
+    // The first copy inside the engine's filter is its own copy of the scene (BeginPostFilter):
+    // the scene as the filter receives it, our occlusion, grading and smoothing done.
+    if (!g_inEngineFilter || frame == g_beforeFrame || !source || g_failed || g_width == 0 ||
+        Config::Get().levelFilter >= 100 || !Player::InMission())
+        return;
+    D3DSURFACE_DESC desc{};
+    if (FAILED(source->GetDesc(&desc)) || desc.Width != g_width || desc.Height != g_height ||
+        desc.Format != g_format || !(desc.Usage & D3DUSAGE_RENDERTARGET))
+        return;
+    if (Target(device, g_format, g_before, g_beforeSurface) &&
+        SUCCEEDED(o.StretchRect(device, source, nullptr, g_beforeSurface, nullptr, D3DTEXF_NONE)))
+        g_beforeFrame = frame;
 }
 
 void Post::BeforeReset()

@@ -28,6 +28,10 @@ namespace Post
 {
     bool Install();    // hooks the engine's post filter (found by its run-time type information)
     void AfterFilter(); // the finish, right after the engine's post filter
+    // Called after every StretchRect hook of the game (after FXAA and Instinct): keeps the scene as
+    // the engine's filter receives it, so that the level's colour filter can be dosed at the end.
+    void AfterCopies(IDirect3DDevice9* device, IDirect3DSurface9* source, unsigned long long frame,
+                     const Fxaa::Originals& originals);
 
     // From CreateDepthStencilSurface: true if the scene's depth buffer was made readable (out set).
     bool CreateSceneDepth(IDirect3DDevice9* device, UINT width, UINT height, D3DFORMAT format,

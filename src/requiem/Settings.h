@@ -34,6 +34,7 @@ struct Settings
     bool bloom = true;             // a soft glow around bright light (Post)
     int bloomStrength = 50;        // percent (0..200)
     bool engineBlur = true;        // the levels' own blur of the distance (the engine's post filter)
+    int levelFilter = 50;          // how much of each level's colour filter is kept, percent (0..100)
     std::string postTest;          // automated tests only: "ao" shows the occlusion alone (never saved)
     int anisotropy = 16;           // anisotropic filtering level (0 or 1 = the game's own filtering)
 

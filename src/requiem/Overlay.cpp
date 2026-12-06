@@ -660,6 +660,11 @@ namespace
         }
         Note("The deepest shadows lifted a little, the brightest highlights rolled off instead of clipped, "
              "shadows a touch cooler and lights a touch warmer. Made by Requiem, in missions.");
+        RowLabel("The levels' colour filter");
+        ImGui::SetNextItemWidth(Em() * 12.f);
+        ImGui::SliderInt("##levelFilter", &settings.levelFilter, 0, 100, "%d %%");
+        Note("Each level lays its own tint over the picture, which darkens and dulls it. Lower, the colours "
+             "come back; at 100 %, the game as it was. Effects of the game (a blow, a drug) keep all of it.");
         ImGui::Checkbox("Glow around light", &settings.bloom);
         if (settings.bloom)
         {

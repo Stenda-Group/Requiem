@@ -104,6 +104,7 @@ void Config::Load(const std::wstring& folder)
     s.bloom = ReadInt(L"Graphics", L"bloom", s.bloom) != 0;
     s.bloomStrength = std::clamp(ReadInt(L"Graphics", L"bloom_strength_percent", s.bloomStrength), 0, 200);
     s.engineBlur = ReadInt(L"Graphics", L"engine_blur", s.engineBlur) != 0;
+    s.levelFilter = std::clamp(ReadInt(L"Graphics", L"level_filter_percent", s.levelFilter), 0, 100);
     s.postTest = ReadText(L"Graphics", L"test_post", s.postTest);
     s.shadowResolution = ReadInt(L"Graphics", L"shadow_resolution", s.shadowResolution);
     s.detailDistance = ReadInt(L"Graphics", L"detail_distance_percent", int(s.detailDistance * 100.f)) / 100.f;
@@ -205,6 +206,7 @@ void Config::Save()
     WriteValue(L"Graphics", L"bloom", s.bloom ? L"1" : L"0");
     WriteValue(L"Graphics", L"bloom_strength_percent", std::to_wstring(s.bloomStrength));
     WriteValue(L"Graphics", L"engine_blur", s.engineBlur ? L"1" : L"0");
+    WriteValue(L"Graphics", L"level_filter_percent", std::to_wstring(s.levelFilter));
     WriteValue(L"Graphics", L"shadow_resolution", std::to_wstring(s.shadowResolution));
     WriteValue(L"Graphics", L"detail_distance_percent", std::to_wstring(int(s.detailDistance * 100.f + 0.5f)));
     WriteValue(L"Textures", L"replace", s.replaceTextures ? L"1" : L"0");

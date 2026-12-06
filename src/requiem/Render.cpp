@@ -388,6 +388,7 @@ namespace
         Post::BeforeCopy(device, src, g_state.frames, {o_SetTexture, o_SetSamplerState, o_StretchRect});
         Fxaa::BeforeCopy(device, src, g_state.frames, {o_SetTexture, o_SetSamplerState, o_StretchRect});
         Instinct::BeforeCopy(device, src, g_state.frames, {o_SetTexture, o_SetSamplerState, o_StretchRect});
+        Post::AfterCopies(device, src, g_state.frames, {o_SetTexture, o_SetSamplerState, o_StretchRect});
         return o_StretchRect(device, src, sr, dst, dr, filter);
     }
 
