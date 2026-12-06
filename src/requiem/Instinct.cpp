@@ -80,8 +80,14 @@ namespace
     // 47 himself goes into the mask's alpha only: nothing is drawn over him.
     constexpr int HITMAN = 3;
     constexpr float HITMAN_CODE = 2.f;
-    int Family(int kind)
+    // A mod's own targets, when it chose them (RequiemApi::InstinctTargets).
+    bool g_modChose = false;
+    std::vector<const void*> g_modTargets;
+
+    int Family(const void* actor, int kind)
     {
+        if (g_modChose && std::find(g_modTargets.begin(), g_modTargets.end(), actor) != g_modTargets.end())
+            return 2;
         switch (Actors::Kind(kind))
         {
         case Actors::Kind::Guard:
@@ -89,7 +95,7 @@ namespace
             return 1;
         case Actors::Kind::Target:
         case Actors::Kind::OptionalTarget:
-            return 2;
+            return g_modChose ? 0 : 2;
         default:
             return 0;
         }
@@ -559,6 +565,8 @@ void Instinct::Frame()
     if (!mission)
     {
         g_environments.clear();
+        g_modChose = false;
+        g_modTargets.clear();
         return;
     }
     if (g_strength <= 0.f)
@@ -592,11 +600,19 @@ void Instinct::Frame()
         Lit l;
         l.group = g.geom;
         l.base = g.base;
-        l.family = Family(g.kind);
+        l.family = Family(g.actor, g.kind);
         std::memcpy(l.mat, g.mat, sizeof(l.mat));
         std::memcpy(l.pos, g.pos, sizeof(l.pos));
         g_lit.push_back(l);
     }
+}
+
+void Instinct::SetTargets(void* const* handles, int count)
+{
+    g_modChose = count >= 0 && Player::InMission();
+    g_modTargets.clear();
+    if (g_modChose && handles)
+        g_modTargets.assign(handles, handles + count);
 }
 
 bool Instinct::Tinting()

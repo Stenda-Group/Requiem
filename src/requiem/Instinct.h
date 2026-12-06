@@ -1,6 +1,6 @@
 // Instinct, as in the later Hitman games: while its button is held the picture turns grey, the
 // game's sound is muffled (Muffle.h), and the people around 47 are outlined - through the walls
-// too, moving as they move. Targets are all in red.
+// too, moving as they move. Targets are all in red (or those a mod chose: SetTargets).
 //
 //  - The engine only draws what the portals of the rooms in view reach: two to seven of the
 //    seventy actors of the first mission. While Instinct is on, the actors within range are
@@ -46,4 +46,8 @@ namespace Instinct
 
     // 0 (off) to 1 (fully on): the fade in and out of the button.
     float Strength();
+
+    // A mod's own targets (RequiemApi::InstinctTargets): only they are red, the mission's targets
+    // are drawn as what they otherwise are. Cleared with the mission; count < 0 clears it too.
+    void SetTargets(void* const* handles, int count);
 }

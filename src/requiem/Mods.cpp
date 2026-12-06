@@ -4,6 +4,7 @@
 #include "Game.h"
 #include "GameText.h"
 #include "Identity.h"
+#include "Instinct.h"
 #include "Log.h"
 #include "Overlay.h"
 #include "Player.h"
@@ -697,6 +698,7 @@ void Mods::Load()
     g_api.Rating = &ApiRating;
     g_api.ActorIdentity = &ApiActorIdentity;
     g_api.GameText = &ApiGameText;
+    g_api.InstinctTargets = &Instinct::SetTargets;
     Overlay::ModApi(g_api); // scene, language, drawing and menu
 
     const std::wstring folder = Game::RequiemFolder() + L"\\mods";

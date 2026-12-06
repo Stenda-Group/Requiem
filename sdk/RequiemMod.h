@@ -241,6 +241,10 @@ typedef struct RequiemApi
     /* A text of the game, in the language it is installed in (UTF-8): base "AllLevels/Actions",
        key "ActionKill" gives "Tuer" in French. 0 if the game has no such text. */
     int (*GameText)(const char* base, const char* key, char* out, int size);
+    /* The people Instinct shows in red, in place of the mission's own targets (who are then shown as
+       what they otherwise are). Kept until called again or the mission ends; count < 0 gives the red
+       back to the mission's targets. Handles from Actors. */
+    void (*InstinctTargets)(void* const* handles, int count);
 
     /* --- Version 3, Drawing: only from OnHud. Pixels of the game's window, from its top left. --- */
 
