@@ -7,8 +7,11 @@
 ![Version](https://img.shields.io/badge/version-0.1.5-d7141e?style=for-the-badge&labelColor=111113)
 ![Game](https://img.shields.io/badge/Hitman-Blood%20Money-d7141e?style=for-the-badge&labelColor=111113)
 ![Platform](https://img.shields.io/badge/Windows-Steam%20%7C%20GOG-f2f2f2?style=for-the-badge&labelColor=111113)
+![SDK](https://img.shields.io/badge/mod%20SDK-5-f2f2f2?style=for-the-badge&labelColor=111113)
 
 **Hitman: Blood Money, made for today's PCs — without touching a single game file.**
+
+[Install](#install) · [Picture](#-picture) · [Play](#-play) · [Tools](#-tools) · [Mods](#-mods) · [Build](#build)
 
 </div>
 
@@ -23,24 +26,70 @@
 </tr>
 </table>
 
-## What it does
+## 🖥️ Picture
 
-- 🖥️ **Any screen** — up to 4K and 32:9, wider field of view, a bigger HUD, borderless window, fullscreen without the exclusive mode (other windows show over the game, black bars around a picture narrower than the screen).
-- 🎨 **Sharper pictures** — HD textures enlarged by an AI upscaler (keeping the grain of skin and cloth), downloaded by the launcher, antialiasing, ambient occlusion (SSAO, at half size on slower cards), sharpening, a glow around light, softer light and livelier colours (each level's dull tint can be toned down), better shadows and filtering.
-- 🏃 **High frame rates** — 47 no longer gets stuck in doorways above 60 fps, with no frame cap.
-- 🎮 **Xbox controller**, menus included.
-- 👁️ **Instinct** — hold the upper side button of the mouse (or a controller button, both can be changed): the world turns grey and muffled, and the people around 47 are outlined through the walls, moving live; targets in red, and a white dot over whoever can see through his disguise.
-- 🔊 **3D sound** — the room echoes (EAX) and sound placement the game had on the sound cards of 2006, lost since Windows Vista, back through [DSOAL](https://github.com/kcat/dsoal) and [OpenAL Soft](https://github.com/kcat/openal-soft), with HRTF on headphones.
-- 🚫 **Trespassing and suspicion**, as in the later games — shown over the health bar: trespassing, suspicious, spotted; while trespassing, Instinct marks the guards who would stop 47.
-- 🥷 **Silent Assassin, live** — over the health bar while the rating holds, then what cost it (witnesses, bodies found, camera, people killed or hurt), counted as the game counts it at the end.
-- 🎯 **The objectives on screen** — top right, the targets by name and the mission's other objectives, ticked off as the game ticks them off on its map (can be turned off).
-- ⏩ **Straight to the main menu** — no copyright nor profile screen: the profile played last is loaded, or one is created under your Windows name (can be turned off).
-- 🔓 **Every weapon and upgrade** — the briefing offers all the weapons 47 can bring home and every upgrade, free and from the first mission; nothing of it is written to the profile (can be turned off).
-- 💾 **Save whenever you like** — no more save limit on Normal and Expert; Professional keeps its rule (can be turned off).
-- 🚀 **A launcher** — install, update, settings and mods in one window, in five languages.
-- 📸 **Photo mode** — the game stands still and the camera flies free: focal length, tilt, depth of field, filters, exposure, vignette, grain and cinema bars; a PNG without the interface.
-- 🎛️ **An in-game menu** — player options, no clip that flies where you look and free camera (the view stays inside the level, never in the white void), every mission unlocked, places remembered per mission, and a Developer tab with the engine's wireframe view.
-- 🔌 **Mods** as plain DLLs, with a [one-header SDK](sdk/RequiemMod.h): the game's events, its people and who they are, what they make of 47, how they die, photos of them, of the level's weapons and of the level itself, a HUD of their own, a tab in the F9 menu and a button in the game's main menu; the campaign too: start a mission (straight into it, without the briefing, if the mod likes), fail it with the game's own screen, write its objectives, choose what 47 brings and with which upgrades. For example [RouletteBM](https://github.com/Stenda-Group/RouletteBM), contracts drawn at random.
+- **Any screen** — up to 4K and 32:9, wider field of view, a bigger HUD, borderless window, fullscreen without the exclusive mode (other windows show over the game, black bars around a picture narrower than the screen).
+- **HD textures** — enlarged by an AI upscaler, keeping the grain of skin and cloth, downloaded by the launcher.
+- **Sharper and livelier** — antialiasing, ambient occlusion (SSAO, at half size on slower cards), sharpening, a glow around light, softer light and livelier colours (each level's dull tint can be toned down), better shadows and filtering.
+- **High frame rates** — 47 no longer gets stuck in doorways above 60 fps, with no frame cap.
+
+## 🎮 Play
+
+<img src="assets/instinct.jpg" alt="Instinct: the people around 47 outlined through the walls, the target in red" width="100%">
+
+- **Instinct** — hold the upper side button of the mouse (or a controller button, both can be changed): the world turns grey and muffled, and the people around 47 are outlined through the walls, moving live; targets in red, and a white dot over whoever can see through his disguise.
+- **Trespassing and suspicion**, as in the later games — over the health bar: trespassing, suspicious, spotted; while trespassing, Instinct marks the guards who would stop 47.
+- **Silent Assassin, live** — over the health bar while the rating holds, then what cost it (witnesses, bodies found, camera, people killed or hurt), counted as the game counts it at the end.
+- **The objectives on screen** — top right, the targets by name and the mission's other objectives, ticked off as the game ticks them off on its map.
+- **3D sound** — the room echoes (EAX) and sound placement the game had on the sound cards of 2006, lost since Windows Vista, back through [DSOAL](https://github.com/kcat/dsoal) and [OpenAL Soft](https://github.com/kcat/openal-soft), with HRTF on headphones.
+- **Xbox controller**, menus included.
+- **Straight to the main menu** — no copyright nor profile screen: the profile played last is loaded, or one is created under your Windows name.
+- **Every weapon and upgrade** — the briefing offers all the weapons 47 can bring home and every upgrade, free and from the first mission; nothing of it is written to the profile.
+- **Save whenever you like** — no more save limit on Normal and Expert; Professional keeps its rule.
+
+Each of them can be turned off in the launcher or the in-game menu.
+
+## 🧰 Tools
+
+- **A launcher** — install, update, settings and mods in one window, in five languages (English, French, Spanish, Italian, Russian).
+- **Photo mode** — the game stands still and the camera flies free: focal length, tilt, depth of field, filters, exposure, vignette, grain and cinema bars; a PNG without the interface.
+- **An in-game menu (F9)** — player options, no clip that flies where you look and free camera (the view stays inside the level, never in the white void), every mission unlocked, places remembered per mission, and a Developer tab with the engine's wireframe view.
+
+## 🔌 Mods
+
+Mods are plain DLLs dropped in `Requiem\mods`, written against [one C header](sdk/RequiemMod.h) and listed in the launcher. Through it a mod can:
+
+| | |
+|---|---|
+| 👥 **The mission's people** | who they are, in the game's own words; where they stand, what they make of 47, who sees him, how each one died, the Silent Assassin counts |
+| 🔔 **The game's events** | a mission starting or ending, a death, a knock-out, suspicion and alerts, witnesses, trespassing, disguises, bodies found or hidden, saves, keys |
+| 🎨 **Its own interface** | a HUD drawn over the game, a tab in the F9 menu, a button in the game's main menu, notifications, sounds, settings kept in the mod's folder |
+| 📸 **Photos** | of the mission's people, of the level's weapons, and of the level itself, through Requiem's camera |
+| 🎯 **The campaign** | start a mission (straight into it, without the briefing, if the mod likes), fail it with the game's own screen, write its objectives, choose what 47 brings and with which upgrades, show Instinct's targets |
+
+```c
+#include "RequiemMod.h"
+
+static const RequiemApi* g_api;
+
+static void OnActorDied(const RequiemActor* actor)
+{
+    if (actor->kind == REQUIEM_TARGET)
+        g_api->Notify(actor->label); /* the target's name, top of the screen */
+}
+
+REQUIEM_EXPORT int RequiemModLoad(const RequiemApi* api, RequiemModInfo* info, RequiemEvents* events)
+{
+    if (api->version < REQUIEM_API_VERSION)
+        return 0; /* Requiem too old: the mod is not loaded */
+    g_api = api;
+    strcpy_s(info->name, sizeof(info->name), "Target down");
+    events->OnActorDied = OnActorDied;
+    return 1;
+}
+```
+
+A whole mod is in [`sdk/example`](sdk/example/ExampleMod.c), and a larger one is [**RouletteBM**](https://github.com/Stenda-Group/RouletteBM): random contracts, as in the later games.
 
 ## Install
 

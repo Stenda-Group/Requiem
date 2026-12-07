@@ -12,7 +12,7 @@ param(
     [switch]$Menu,
     [switch]$Close,        # after the screenshot, asks the game to quit (WM_CLOSE, no key) and checks it exits cleanly
     [string]$Resolution,   # "3440x1440": replaces Resolution in HitmanBloodMoney.ini
-    [string]$Keys,         # "8:DOWN 0.4:SPACE 1:CLICK@290,290 1:MOVE@300,0 1:RDOWN 1:RUP 1:WHEELUP …": seconds to wait, then a key, a click or a relative mouse move
+    [string]$Keys,         # "8:DOWN 0.4:SPACE 1:CLICK@290,290 1:MOVE@300,0 1:RDOWN 1:RUP 1:X2DOWN 1:X2UP 1:WHEELUP …": seconds to wait, then a key, a click or a relative mouse move
                            # (coordinates in the game image); F12 takes the screenshot
     [string]$Scene,        # "M00\M00_main.gms": starts straight on this scene
     [string]$Set,          # "Display.ui_scale=2 Display.ui_probe=1": other requiem.ini values for the test
@@ -206,6 +206,8 @@ try {
             elseif ($name -match '^MOVE@(-?\d+),(-?\d+)$') { [Requiem.Input]::Move([int]$Matches[1], [int]$Matches[2]) }
             elseif ($name -eq 'RDOWN') { [Requiem.Input]::mouse_event(0x0008, 0, 0, 0, [UIntPtr]::Zero) }   # right button held (the inventory)…
             elseif ($name -eq 'RUP') { [Requiem.Input]::mouse_event(0x0010, 0, 0, 0, [UIntPtr]::Zero) }     # …and let go
+            elseif ($name -eq 'X2DOWN') { [Requiem.Input]::mouse_event(0x0080, 0, 0, 2, [UIntPtr]::Zero) }  # upper side button held (Instinct)…
+            elseif ($name -eq 'X2UP') { [Requiem.Input]::mouse_event(0x0100, 0, 0, 2, [UIntPtr]::Zero) }    # …and let go
             elseif ($name -match '^WHEEL(UP|DOWN)$') { [Requiem.Input]::mouse_event(0x0800, 0, 0, [uint32]$(if ($Matches[1] -eq 'UP') { 120 } else { -120 -band 0xFFFFFFFF }), [UIntPtr]::Zero) }
             elseif ($name -match '^(\w+)\*([\d.]+)$') { [Requiem.Input]::Hold([byte]$codes[$Matches[1].ToUpper()], [int]([double]$Matches[2] * 1000)) }
             else { [Requiem.Input]::Key([byte]$codes[$name.ToUpper()]) }
