@@ -62,6 +62,7 @@ set_target_properties(Loader PROPERTIES OUTPUT_NAME "nvCPL")
 add_library(Requiem SHARED
     src/requiem/Requiem.cpp
     src/requiem/Campaign.cpp
+    src/requiem/Cues.cpp
     src/requiem/Requiem.rc
     src/requiem/Log.cpp
     src/requiem/Settings.cpp
@@ -122,6 +123,11 @@ target_link_libraries(Requiem PRIVATE d3d9 dxguid user32 gdi32 winhttp bcrypt sh
 set(REQUIEM_RC_DEFINITIONS "REQUIEM_VERSION_COMMAS=${REQUIEM_VERSION_COMMAS}")
 if(EXISTS "${CMAKE_SOURCE_DIR}/assets/sounds/instinct.wav")
     list(APPEND REQUIEM_RC_DEFINITIONS REQUIEM_INSTINCT_SOUND)
+    target_include_directories(Requiem PRIVATE assets/sounds)
+endif()
+# The interface sounds (Cues.cpp), made by tools/ui_sounds.py.
+if(EXISTS "${CMAKE_SOURCE_DIR}/assets/sounds/objective.wav")
+    list(APPEND REQUIEM_RC_DEFINITIONS REQUIEM_UI_SOUNDS)
     target_include_directories(Requiem PRIVATE assets/sounds)
 endif()
 set_source_files_properties(src/requiem/Requiem.rc PROPERTIES COMPILE_DEFINITIONS "${REQUIEM_RC_DEFINITIONS}")

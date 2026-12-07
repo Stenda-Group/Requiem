@@ -87,6 +87,8 @@ void Config::Load(const std::wstring& folder)
     s.freeSaves = ReadInt(L"Game", L"free_saves", s.freeSaves) != 0;
     s.trespassHud = ReadInt(L"Game", L"trespass_hud", s.trespassHud) != 0;
     s.suspicionHud = ReadInt(L"Game", L"suspicion_hud", s.suspicionHud) != 0;
+    s.uiSounds = ReadInt(L"Game", L"ui_sounds", s.uiSounds) != 0;
+    s.uiVolume = std::clamp(ReadFloat(L"Game", L"ui_volume", s.uiVolume), 0.f, 1.f);
     s.ratingHud = ReadInt(L"Game", L"rating_hud", s.ratingHud) != 0;
     s.objectivesHud = ReadInt(L"Game", L"objectives_hud", s.objectivesHud) != 0;
     s.unlockWeapons = ReadInt(L"Game", L"unlock_weapons", s.unlockWeapons) != 0;
@@ -197,6 +199,10 @@ void Config::Save()
     WriteValue(L"Game", L"free_saves", s.freeSaves ? L"1" : L"0");
     WriteValue(L"Game", L"trespass_hud", s.trespassHud ? L"1" : L"0");
     WriteValue(L"Game", L"suspicion_hud", s.suspicionHud ? L"1" : L"0");
+    WriteValue(L"Game", L"ui_sounds", s.uiSounds ? L"1" : L"0");
+    wchar_t uiVolume[16];
+    swprintf_s(uiVolume, L"%.2f", s.uiVolume);
+    WriteValue(L"Game", L"ui_volume", uiVolume);
     WriteValue(L"Game", L"rating_hud", s.ratingHud ? L"1" : L"0");
     WriteValue(L"Game", L"objectives_hud", s.objectivesHud ? L"1" : L"0");
     WriteValue(L"Game", L"unlock_weapons", s.unlockWeapons ? L"1" : L"0");

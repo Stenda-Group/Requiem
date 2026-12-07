@@ -497,7 +497,150 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
         return s == MH_OK;
     }
 
+    // ---------------------------------------------------------------- the map
+
+    // The in-game map (B) draws each person as an icon whose colour comes from its EIconType,
+    // set by the level's own data and scripts: the red ones are the level's targets, whoever a
+    // mod chose. CMapIconDraw keeps the icons to draw in a flat list (count at +10h, entries of
+    // 38h bytes at +14h: the type, then the handle of the person's ZGEOM); its slot 118 draws
+    // them. While a mod has chosen its targets, the types are swapped for the time of that draw
+    // only: the mod's targets red, the level's own as civilians, and put back right after.
+    constexpr int MAP_SLOT_DRAW = 118;
+    constexpr uint32_t MAP_COUNT = 0x10, MAP_ENTRIES = 0x14, MAP_STRIDE = 0x38, MAP_MAX = 4096;
+    enum IconType : int
+    {
+        ICON_ENEMY = 11, ICON_NEUTRAL = 12, ICON_TARGET = 13, ICON_ENEMY_DEAD = 16, ICON_NEUTRAL_DEAD = 17,
+        ICON_TARGET_DEAD = 18, ICON_ANIMAL_DEAD = 19, ICON_POLICE_DEAD = 21, ICON_VIP_DEAD = 24,
+        ICON_OPTIONAL = 28, ICON_OPTIONAL_DEAD = 29,
+    };
+    using FnMapDraw = void(__fastcall*)(void* self, void* edx, void* a, void* b);
+    using FnResolve = void*(__cdecl*)(uint32_t handle);
+    FnMapDraw o_MapDraw = nullptr;
+    FnResolve g_resolve = nullptr;
+
+    bool IsDeadIcon(int type)
+    {
+        switch (type)
+        {
+        case ICON_ENEMY_DEAD: case ICON_NEUTRAL_DEAD: case ICON_TARGET_DEAD: case ICON_ANIMAL_DEAD:
+        case ICON_POLICE_DEAD: case ICON_VIP_DEAD: case ICON_OPTIONAL_DEAD:
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    // The swapped entries and their own types, put back after the draw.
+    struct Swap
+    {
+        int* type;
+        int was;
+    };
+
+    void SwapIcons(uint8_t* self, std::vector<Swap>& swaps)
+    {
+        const uint32_t count = *reinterpret_cast<const uint32_t*>(self + MAP_COUNT);
+        if (count > MAP_MAX)
+            return;
+        // The handle's object is the person himself (the actor); his own geometry (+4) as a second check.
+        std::vector<const void*> bases;
+        for (const void* t : g_modTargets)
+            if (t)
+                bases.push_back(*reinterpret_cast<const void* const*>(static_cast<const uint8_t*>(t) + 4));
+        int matched = 0;
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            uint8_t* entry = self + MAP_ENTRIES + i * MAP_STRIDE;
+            int* type = reinterpret_cast<int*>(entry);
+            const uint32_t handle = *reinterpret_cast<const uint32_t*>(entry + 4);
+            const void* who = handle ? g_resolve(handle) : nullptr;
+            bool ours = false;
+            if (who)
+            {
+                const void* base = *reinterpret_cast<const void* const*>(static_cast<const uint8_t*>(who) + 4);
+                ours = std::find(g_modTargets.begin(), g_modTargets.end(), who) != g_modTargets.end() ||
+                       (base && std::find(bases.begin(), bases.end(), base) != bases.end());
+            }
+            int now = *type;
+            if (ours)
+                now = IsDeadIcon(*type) ? ICON_TARGET_DEAD : ICON_TARGET, ++matched;
+            else if (*type == ICON_TARGET || *type == ICON_OPTIONAL)
+                now = ICON_NEUTRAL;
+            else if (*type == ICON_TARGET_DEAD || *type == ICON_OPTIONAL_DEAD)
+                now = ICON_NEUTRAL_DEAD;
+            if (now != *type)
+            {
+                swaps.push_back({type, *type});
+                *type = now;
+            }
+        }
+        // One line each time the map shows another floor (another list), not one per frame.
+        static uint32_t s_count = ~0u;
+        static int s_matched = -1;
+        if (count != s_count || matched != s_matched)
+        {
+            s_count = count, s_matched = matched;
+            Log::Write("Map: %u icons, %d of the mod's %zu targets among them, %zu recoloured", count, matched,
+                       g_modTargets.size(), swaps.size());
+        }
+    }
+
+    // No object to unwind here: __try cannot sit in a function that has one.
+    void TrySwapIcons(void* self, std::vector<Swap>* swaps)
+    {
+        __try
+        {
+            SwapIcons(static_cast<uint8_t*>(self), *swaps);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            Log::Write("Map: reading the icons faulted");
+        }
+    }
+
+    void __fastcall h_MapDraw(void* self, void* edx, void* a, void* b)
+    {
+        std::vector<Swap> swaps;
+        if (g_modChose && g_resolve)
+            TrySwapIcons(self, &swaps);
+        o_MapDraw(self, edx, a, b);
+        for (const Swap& s : swaps)
+            *s.type = s.was;
+    }
+
+    void InstallMap(Pattern::Region image)
+    {
+        void* const* table = Pattern::Vtable(image, "CMapIconDraw");
+        // push ebx / mov ebx, [esp+8] / push esi / push edi / mov edi, [esp+14h] / push edi /
+        // push ebx / mov esi, ecx / call <the icons> / ... / ret 8
+        const auto* draw = table ? static_cast<const uint8_t*>(table[MAP_SLOT_DRAW]) : nullptr;
+        static const uint8_t HEAD[] = {0x53, 0x8B, 0x5C, 0x24, 0x08, 0x56, 0x57, 0x8B, 0x7C,
+                                       0x24, 0x14, 0x57, 0x53, 0x8B, 0xF1, 0xE8};
+        if (!draw || std::memcmp(draw, HEAD, sizeof(HEAD)) != 0)
+        {
+            Log::Write("Map: CMapIconDraw's draw not recognised: the map keeps the level's targets");
+            return;
+        }
+        // In the icons' loop: mov edx, [ebx+esi+18h] (the entry's handle) / push edx /
+        // call <the handle's object>.
+        const uint8_t* icons = Pattern::RelativeTarget(draw + 15);
+        for (int i = 0; i < 0x200 && !g_resolve; ++i)
+            if (icons[i] == 0x8B && icons[i + 1] == 0x54 && icons[i + 3] == 0x18 && icons[i + 4] == 0x52 &&
+                icons[i + 5] == 0xE8)
+                g_resolve = reinterpret_cast<FnResolve>(const_cast<uint8_t*>(Pattern::RelativeTarget(icons + i + 5)));
+        if (!g_resolve)
+        {
+            Log::Write("Map: the icons' handles cannot be read: the map keeps the level's targets");
+            return;
+        }
+        Hook(draw, reinterpret_cast<void*>(&h_MapDraw), reinterpret_cast<void**>(&o_MapDraw), "CMapIconDraw::Draw");
+    }
+
     // ---------------------------------------------------------------- the sound
+
+    // The sound was far too loud next to the game (Julien): the slider's whole range is kept,
+    // a third as loud (about -10 dB), the volumes already saved included.
+    constexpr float INSTINCT_GAIN = 0.3f;
 
     void Announce(bool starting)
     {
@@ -509,7 +652,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
         // Cut short, the sound turns back from where it had got to.
         const size_t frames = clip.Frames();
         const size_t from = g_voice->Playing() ? frames - (std::min)(frames, g_voice->Position()) : 0;
-        g_voice->Play(&clip, from, Config::Get().instinctVolume);
+        g_voice->Play(&clip, from, Config::Get().instinctVolume * INSTINCT_GAIN);
     }
 }
 
@@ -523,6 +666,7 @@ bool Instinct::Install()
         if (void* const* table = Pattern::Vtable(image, CLASSES[i]))
             meshes += Hook(table[SLOT_DRAW], detours[i], reinterpret_cast<void**>(&o_Draw[i]), CLASSES[i] + 21);
 
+    InstallMap(image);
     g_cameraTable = Pattern::Vtable(image, "ZRenderEntryCameraD3D");
     // mov eax, 2010h / call _chkstk / push ebx / mov ebx, [esp+2020h] (the volume list) /
     // mov edx, [ebx+5884h] (its count) / push ebp / xor ebp, ebp / cmp edx, ebp

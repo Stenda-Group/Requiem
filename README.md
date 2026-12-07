@@ -7,7 +7,7 @@
 ![Version](https://img.shields.io/badge/version-0.1.6-d7141e?style=for-the-badge&labelColor=111113)
 ![Game](https://img.shields.io/badge/Hitman-Blood%20Money-d7141e?style=for-the-badge&labelColor=111113)
 ![Platform](https://img.shields.io/badge/Windows-Steam%20%7C%20GOG-f2f2f2?style=for-the-badge&labelColor=111113)
-![SDK](https://img.shields.io/badge/mod%20SDK-5-f2f2f2?style=for-the-badge&labelColor=111113)
+![SDK](https://img.shields.io/badge/mod%20SDK-6-f2f2f2?style=for-the-badge&labelColor=111113)
 
 **Hitman: Blood Money, made for today's PCs — without touching a single game file.**
 
@@ -38,9 +38,9 @@
 <img src="assets/instinct.jpg" alt="Instinct: the people around 47 outlined through the walls, the target in red" width="100%">
 
 - **Instinct** — hold the upper side button of the mouse (or a controller button, both can be changed): the world turns grey and muffled, and the people around 47 are outlined through the walls, moving live; targets in red, and a white dot over whoever can see through his disguise.
-- **Trespassing and suspicion**, as in the later games — over the health bar: trespassing, suspicious, spotted; while trespassing, Instinct marks the guards who would stop 47.
+- **Trespassing and suspicion**, as in the later games — over the health bar: trespassing, suspicious, spotted, each with its own sound; while trespassing, Instinct marks the guards who would stop 47.
 - **Silent Assassin, live** — over the health bar while the rating holds, then what cost it (witnesses, bodies found, camera, people killed or hurt), counted as the game counts it at the end.
-- **The objectives on screen** — top right, the targets by name and the mission's other objectives, ticked off as the game ticks them off on its map.
+- **The objectives on screen** — top right, the targets by name and the mission's other objectives, ticked off as the game ticks them off on its map, with a chime.
 - **3D sound** — the room echoes (EAX) and sound placement the game had on the sound cards of 2006, lost since Windows Vista, back through [DSOAL](https://github.com/kcat/dsoal) and [OpenAL Soft](https://github.com/kcat/openal-soft), with HRTF on headphones.
 - **Xbox controller**, menus included.
 - **Straight to the main menu** — no copyright nor profile screen: the profile played last is loaded, or one is created under your Windows name.
@@ -65,7 +65,7 @@ Mods are plain DLLs dropped in `Requiem\mods`, written against [one C header](sd
 | 🔔 **The game's events** | a mission starting or ending, a death, a knock-out, suspicion and alerts, witnesses, trespassing, disguises, bodies found or hidden, saves, keys |
 | 🎨 **Its own interface** | a HUD drawn over the game, a tab in the F9 menu, a button in the game's main menu, notifications, sounds, settings kept in the mod's folder |
 | 📸 **Photos** | of the mission's people, of the level's weapons, and of the level itself, through Requiem's camera |
-| 🎯 **The campaign** | start a mission (straight into it, without the briefing, if the mod likes), fail it with the game's own screen, write its objectives, choose what 47 brings and with which upgrades, show Instinct's targets |
+| 🎯 **The campaign** | start a mission (straight into it, without the briefing, if the mod likes), fail it with the game's own screen, write its objectives, choose what 47 brings and with which upgrades, show its own targets in red (Instinct and the map) |
 
 ```c
 #include "RequiemMod.h"

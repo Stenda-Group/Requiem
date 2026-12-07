@@ -40,6 +40,8 @@
  * the saves and the difficulty, what 47 brings in his suitcase and the items of the level;
  * bodies found and hidden; and a mod's own sounds, keys and settings. A mod that sets the
  * events of version 5 must check api->version >= 5 first.
+ *
+ * Version 6 adds ActorPhotoAngle: a photo of a person from below or from above.
  */
 #ifndef REQUIEM_MOD_H
 #define REQUIEM_MOD_H
@@ -53,7 +55,7 @@
 #endif
 
 /* Raised when RequiemApi gains functions (added at the end: older mods keep working). */
-#define REQUIEM_API_VERSION 5
+#define REQUIEM_API_VERSION 6
 
 /* RequiemActor.kind */
 enum RequiemActorKind
@@ -307,9 +309,9 @@ typedef struct RequiemApi
     /* A text of the game, in the language it is installed in (UTF-8): base "AllLevels/Actions",
        key "ActionKill" gives "Tuer" in French. 0 if the game has no such text. */
     int (*GameText)(const char* base, const char* key, char* out, int size);
-    /* The people Instinct shows in red, in place of the mission's own targets (who are then shown as
-       what they otherwise are). Kept until called again or the mission ends; count < 0 gives the red
-       back to the mission's targets. Handles from Actors. */
+    /* The people Instinct and the game's map (B) show in red, in place of the mission's own targets
+       (who are then shown as what they otherwise are: civilians on the map). Kept until called again
+       or the mission ends; count < 0 gives the red back to the mission's targets. Handles from Actors. */
     void (*InstinctTargets)(void* const* handles, int count);
 
     /* --- Version 3, Drawing: only from OnHud. Pixels of the game's window, from its top left. --- */
@@ -455,6 +457,14 @@ typedef struct RequiemApi
        view a little widened, the whole frame. Returns a ticket for PhotoState; 0 outside a
        mission or for a size out of 16..1024. */
     int (*ScenePhoto)(const float eye[3], const float at[3], int width, int height, const char* path);
+
+    /* --- Version 6 --- */
+
+    /* As ActorPhotoFrom, and "pitch" radians from below (positive: the camera lower, looking
+       up at him) or from above (negative), at most 1.2. The game knows where a head is, not
+       where the face looks: someone bowed over a table shows the top of his head from the
+       front, and his face from below. */
+    int (*ActorPhotoAngle)(void* handle, int framing, float yaw, float pitch, int width, int height, const char* path);
 } RequiemApi;
 
 typedef struct RequiemModInfo

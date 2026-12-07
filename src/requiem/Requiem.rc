@@ -30,3 +30,12 @@ END
 #ifdef REQUIEM_INSTINCT_SOUND
 101 RCDATA "instinct.wav"
 #endif
+
+// The interface sounds (Cues.cpp), in the order of Cues::Cue.
+#ifdef REQUIEM_UI_SOUNDS
+102 RCDATA "suspicious.wav"
+103 RCDATA "spotted.wav"
+104 RCDATA "trespass.wav"
+105 RCDATA "hostile.wav"
+106 RCDATA "objective.wav"
+#endif

@@ -364,7 +364,7 @@ namespace
 
     // --- Version 4: photos ---------------------------------------------------------------
 
-    int ActorPhotoAt(void* handle, int framing, float yaw, int width, int height, const char* path)
+    int ActorPhotoAt(void* handle, int framing, float yaw, int width, int height, const char* path, float pitch = 0.f)
     {
         if (!path || !path[0] || (framing != REQUIEM_PHOTO_FACE && framing != REQUIEM_PHOTO_BODY))
             return 0;
@@ -375,7 +375,7 @@ namespace
             return 0;
         std::wstring wide(size_t(length - 1), L'\0');
         MultiByteToWideChar(CP_UTF8, 0, path, -1, wide.data(), length);
-        return Studio::Request(handle, Studio::Framing(framing), width, height, wide, 0.f, yaw);
+        return Studio::Request(handle, Studio::Framing(framing), width, height, wide, 0.f, yaw, pitch);
     }
 
     int ApiActorPhoto(void* handle, int framing, int width, int height, const char* path)
@@ -388,6 +388,13 @@ namespace
         if (!std::isfinite(yaw) || std::fabs(yaw) > 3.2f)
             return 0;
         return ActorPhotoAt(handle, framing, yaw, width, height, path);
+    }
+
+    int ApiActorPhotoAngle(void* handle, int framing, float yaw, float pitch, int width, int height, const char* path)
+    {
+        if (!std::isfinite(yaw) || std::fabs(yaw) > 3.2f || !std::isfinite(pitch) || std::fabs(pitch) > 1.2f)
+            return 0;
+        return ActorPhotoAt(handle, framing, yaw, width, height, path, pitch);
     }
 
     int ApiScenePhoto(const float eye[3], const float at[3], int width, int height, const char* path)
@@ -1223,6 +1230,7 @@ void Mods::Load()
     g_api.SetSetting = &ApiSetSetting;
     g_api.SetUpgrades = &ApiSetUpgrades;
     g_api.ScenePhoto = &ApiScenePhoto;
+    g_api.ActorPhotoAngle = &ApiActorPhotoAngle;
     Overlay::ModApi(g_api); // scene, language, drawing and menu
 
     const std::wstring folder = Game::RequiemFolder() + L"\\mods";

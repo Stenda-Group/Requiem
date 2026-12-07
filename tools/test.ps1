@@ -2,7 +2,7 @@
 # the last key of -Keys), closes the game, prints the log and converts the screenshot to PNG.
 #
 #   powershell -File tools\test.ps1 [-Frame 300] [-Timeout 60] [-Fullscreen] [-Menu] [-Resolution 3440x1440]
-#                                   [-Keys "12:DOWN 1:SPACE 3:NUM7 1:W*2.5 3:F12"]  (W*2.5: W held 2.5 s) (SCREEN: the whole screen) (~B: B to the window in front, the game not brought back first) [-Scene M00\M00_main.gms] [-Set "Display.ui_scale=2"] [-Output <folder>]
+#                                   [-Keys "12:DOWN 1:SPACE 3:NUM7 1:W*2.5 3:F12"]  (W*2.5: W held 2.5 s) (SCREEN: the whole screen) (DIK32: a key by the game's own code, here M whatever the layout) (~B: B to the window in front, the game not brought back first) [-Scene M00\M00_main.gms] [-Set "Display.ui_scale=2"] [-Output <folder>]
 #
 # requiem.ini and HitmanBloodMoney.ini are put back as they were before the test.
 param(
@@ -86,8 +86,11 @@ public static void Move(int dx, int dy) {
 // DirectInput reads the scan code: both are sent.
 public static void Key(byte vk) { Hold(vk, 60); }
 // The key held down for "ms" milliseconds.
-public static void Hold(byte vk, int ms) {
-    byte scan = (byte)MapVirtualKey(vk, 0);
+public static void Hold(byte vk, int ms) { HoldScan(vk, (byte)MapVirtualKey(vk, 0), ms); }
+// The game reads DirectInput's codes, which name a key's place on a QWERTY keyboard: "DIK32"
+// (the game's M, the map) is the key right of N whatever the layout (a comma on AZERTY).
+public static void HoldDik(byte scan, int ms) { HoldScan((byte)MapVirtualKey(scan, 1), scan, ms); }
+static void HoldScan(byte vk, byte scan, int ms) {
     uint extended = (vk == 0x25 || vk == 0x26 || vk == 0x27 || vk == 0x28 || vk == 0x21 || vk == 0x22) ? 1u : 0u;
     keybd_event(vk, scan, extended, System.UIntPtr.Zero);
     System.Threading.Thread.Sleep(ms);
@@ -209,6 +212,7 @@ try {
             elseif ($name -eq 'X2DOWN') { [Requiem.Input]::mouse_event(0x0080, 0, 0, 2, [UIntPtr]::Zero) }  # upper side button held (Instinct)…
             elseif ($name -eq 'X2UP') { [Requiem.Input]::mouse_event(0x0100, 0, 0, 2, [UIntPtr]::Zero) }    # …and let go
             elseif ($name -match '^WHEEL(UP|DOWN)$') { [Requiem.Input]::mouse_event(0x0800, 0, 0, [uint32]$(if ($Matches[1] -eq 'UP') { 120 } else { -120 -band 0xFFFFFFFF }), [UIntPtr]::Zero) }
+            elseif ($name -match '^DIK([0-9A-Fa-f]{2})(?:\*([\d.]+))?$') { [Requiem.Input]::HoldDik([Convert]::ToByte($Matches[1], 16), [int]([double]$(if ($Matches[2]) { $Matches[2] } else { 0.06 }) * 1000)) }
             elseif ($name -match '^(\w+)\*([\d.]+)$') { [Requiem.Input]::Hold([byte]$codes[$Matches[1].ToUpper()], [int]([double]$Matches[2] * 1000)) }
             else { [Requiem.Input]::Key([byte]$codes[$name.ToUpper()]) }
         }

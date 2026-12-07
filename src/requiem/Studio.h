@@ -26,9 +26,10 @@ namespace Studio
     // cm long; "width" x "height" pixels, written to "path" (folders made). Returns a ticket
     // (> 0), 0 if refused (outside a mission, a size out of 16..1024).
     // "yaw": a single try from that side (radians around the person); NaN, the default, tries
-    // from the front then from either side and keeps the best.
+    // from the front then from either side and keeps the best. "pitch": radians, the camera
+    // lower and looking up (positive) or higher and looking down (negative); 0, level.
     int Request(void* actor, Framing framing, int width, int height, const std::wstring& path, float size = 0.f,
-                float yaw = std::numeric_limits<float>::quiet_NaN());
+                float yaw = std::numeric_limits<float>::quiet_NaN(), float pitch = 0.f);
     // A view of the level: the camera at "eye", looking at "at" (the level's coordinates, cm),
     // with the game's own field of view a little widened. Same ticket as Request.
     int RequestScene(const float eye[3], const float at[3], int width, int height, const std::wstring& path);

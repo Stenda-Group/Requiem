@@ -15,6 +15,8 @@ struct Settings
     bool ratingHud = true;         // "Silent Assassin" on the screen, and what loses it, live
     bool objectivesHud = true;     // the mission's objectives top right: the targets' names, the rest, ticked off
     bool suspicionHud = true;      // "Suspicious" / "Spotted" on the screen, from the game's suspicion meter
+    bool uiSounds = true;          // a sound when 47 is suspected, spotted, trespassing, and for each objective ticked off
+    float uiVolume = 0.35f;        // their volume, 0 to 1 (kept as discreet as Instinct's)
 
     // [Display]
     bool horPlus = true;           // Hor+ field of view on wide screens (otherwise the original Vert-)

@@ -63,6 +63,7 @@ namespace
         float size = 0.f;   // an object's length, in cm (Framing::Item)
         int attempt = 0;    // SIDE_ANGLES
         float yaw = 0.f;    // the side asked for (fixed)
+        float pitch = 0.f;  // radians: the camera lower, looking up (positive), or higher
         bool fixed = false; // one try, from "yaw"
         float best = -1.f;  // the score of the photo written (-1: none yet)
         float eye[3]{}, at[3]{}; // Framing::Scene
@@ -197,9 +198,12 @@ namespace
             aim[2] = (g.pos[2] + head[2]) * 0.5f;
             distance *= tall / 182.f;
         }
-        g_pos[0] = aim[0] + fx * distance;
-        g_pos[1] = aim[1];
-        g_pos[2] = aim[2] + fz * distance;
+        // From below for a head bowed over a table, a counter or a book: the game does not say
+        // where a face looks, only where the head is.
+        const float level = distance * std::cos(shot.pitch);
+        g_pos[0] = aim[0] + fx * level;
+        g_pos[1] = aim[1] - distance * std::sin(shot.pitch);
+        g_pos[2] = aim[2] + fz * level;
         const float to[3] = {aim[0] - g_pos[0], aim[1] - g_pos[1], aim[2] - g_pos[2]};
         Matrix(std::atan2(to[0], to[2]), std::atan2(to[1], std::sqrt(to[0] * to[0] + to[2] * to[2])), g_mat);
         return true;
@@ -425,7 +429,8 @@ namespace
     }
 }
 
-int Studio::Request(void* actor, Framing framing, int width, int height, const std::wstring& path, float size, float yaw)
+int Studio::Request(void* actor, Framing framing, int width, int height, const std::wstring& path, float size, float yaw,
+                    float pitch)
 {
     if (!Player::InMission() || width < 16 || height < 16 || width > 1024 || height > 1024 || path.empty())
         return 0;
@@ -440,6 +445,7 @@ int Studio::Request(void* actor, Framing framing, int width, int height, const s
     shot.size = size;
     shot.fixed = !std::isnan(yaw) && framing != Framing::Item;
     shot.yaw = shot.fixed ? yaw : 0.f;
+    shot.pitch = framing == Framing::Item || !std::isfinite(pitch) ? 0.f : pitch;
     g_states[shot.ticket] = 0;
     g_queue.push_back(std::move(shot));
     return g_nextTicket - 1;

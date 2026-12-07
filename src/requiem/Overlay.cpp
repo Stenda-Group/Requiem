@@ -1,5 +1,6 @@
 #include "Overlay.h"
 #include "Campaign.h"
+#include "Cues.h"
 #include "Display.h"
 #include "Game.h"
 #include "Input.h"
@@ -1232,6 +1233,18 @@ namespace
         Note("Top right, under the compass: each target by name and the mission's other objectives, "
              "ticked off as the game ticks them off on its map. A mod that writes the objectives of the "
              "mission played (a contract) shows its own instead.");
+        ImGui::Checkbox("Interface sounds", &settings.uiSounds);
+        Note("A short sound when 47 is suspected and when he is spotted, another when he walks into a "
+             "place his clothes do not allow (rougher in a hostile area), and a chime for each objective "
+             "ticked off.");
+        if (settings.uiSounds)
+        {
+            RowLabel("Their volume");
+            ImGui::SetNextItemWidth(Em() * 12.f);
+            ImGui::SliderFloat("##uivolume", &settings.uiVolume, 0.f, 1.f, "%.2f");
+            if (ImGui::IsItemDeactivatedAfterEdit())
+                Cues::Play(Cues::Cue::Objective, 0.f); // heard at the volume chosen
+        }
         ImGui::Checkbox("Unlock every weapon and upgrade", &settings.unlockWeapons);
         Note("In the briefing, the twenty-one weapons 47 can bring home from the missions, and every "
              "upgrade of the custom weapons and of the equipment, at no cost and whatever tier the campaign "
@@ -2154,6 +2167,32 @@ namespace
         SpacedText(list, font, size, spacing, at, rgba(ImVec4(0.97f, 0.96f, 0.94f, 1.f), 1.f), line.text);
     }
 
+    // The sounds of the status lines (Cues), each heard when its state is reached, whether its
+    // line is shown or not. While the HUD is hidden (pause menu, map, cutscenes) nothing is heard
+    // and nothing is noted: closing the map does not replay what was already there.
+    void StatusCues(const Awareness::Hitman& h, bool hidden)
+    {
+        static Awareness::Zone zone = Awareness::Zone::None;
+        static Awareness::Hitman::Alert alert = Awareness::Hitman::Alert::None;
+        if (hidden || !Player::InMission())
+        {
+            if (!Player::InMission())
+            {
+                zone = Awareness::Zone::None;
+                alert = Awareness::Hitman::Alert::None;
+            }
+            return;
+        }
+        if (h.trespass != zone && h.trespass != Awareness::Zone::None)
+            Cues::Play(h.trespass == Awareness::Zone::Hostile ? Cues::Cue::Hostile : Cues::Cue::Trespass);
+        if (h.alert != alert && h.alert == Awareness::Hitman::Alert::Detected)
+            Cues::Play(Cues::Cue::Spotted);
+        else if (alert == Awareness::Hitman::Alert::None && h.alert == Awareness::Hitman::Alert::Suspicious)
+            Cues::Play(Cues::Cue::Suspicious, 4.f);
+        zone = h.trespass;
+        alert = h.alert;
+    }
+
     // Over 47's health, where the game's own HUD is, as the later games show it: how far he
     // is suspected (from the game's meter: yellow "Suspicious", red "Spotted"), and whether
     // he is trespassing. Each line slides in and out; the one above follows when the lower
@@ -2166,6 +2205,7 @@ namespace
         const Awareness::Hitman h = Awareness::State();
         // Hidden with the game's own HUD (pause menu, map, cutscenes) too.
         const bool hidden = HudHidden() || !UiScale::HudShown();
+        StatusCues(h, hidden);
 
         const bool trespassing = s.trespassHud && !hidden && h.trespass != Awareness::Zone::None;
         if (trespassing)
@@ -2578,7 +2618,7 @@ void Overlay::Draw(IDirect3DDevice9* device)
     if (!g_open && g_openAnim <= 0.f && !settings.showFps && g_noticeTime <= 0.f && g_loadingShown <= 0.f &&
         !Profiles::Hiding() && !Photo::Active() &&
         !(Player::InMission() && (settings.actorLabels || settings.trespassHud || settings.suspicionHud || settings.ratingHud ||
-                                  settings.objectivesHud || settings.instinctEnforcers)) &&
+                                  settings.objectivesHud || settings.instinctEnforcers || settings.uiSounds)) &&
         !Mods::WantsHud())
         return;
 
@@ -2749,9 +2789,16 @@ namespace
         {
             readIn = 0.5f;
             std::vector<Campaign::ShownObjective> now = Campaign::Objectives();
+            bool ticked = false;
             for (size_t i = 0; i < now.size() && i < 6; ++i)
                 if (now[i].done && !(i < rows.size() && rows[i].done && rows[i].text == now[i].text))
+                {
                     doneAt[i] = rows.empty() ? 0.f : 1.f; // ticked while it was shown: a flash
+                    // Heard only for a row that was open: a ticked row rewritten by a mod stays silent.
+                    ticked = ticked || (i < rows.size() && !rows[i].done);
+                }
+            if (ticked)
+                Cues::Play(Cues::Cue::Objective, 0.5f); // its sound, once for those ticked together
             rows = std::move(now);
         }
         shown = std::clamp(shown + (on && !rows.empty() ? dt : -dt) / 0.3f, 0.f, 1.f);
