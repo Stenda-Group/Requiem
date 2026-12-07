@@ -26,7 +26,7 @@
 </tr>
 </table>
 
-## 🖥️ Picture
+## ✨ Picture
 
 - **Any screen** — up to 4K and 32:9, wider field of view, a bigger HUD, borderless window, fullscreen without the exclusive mode (other windows show over the game, black bars around a picture narrower than the screen).
 - **HD textures** — enlarged by an AI upscaler, keeping the grain of skin and cloth, downloaded by the launcher.
@@ -59,7 +59,7 @@ Each of them can be turned off in the launcher or the in-game menu.
 
 Mods are plain DLLs dropped in `Requiem\mods`, written against [one C header](sdk/RequiemMod.h) and listed in the launcher. Through it a mod can:
 
-| | |
+| | What a mod gets |
 |---|---|
 | 👥 **The mission's people** | who they are, in the game's own words; where they stand, what they make of 47, who sees him, how each one died, the Silent Assassin counts |
 | 🔔 **The game's events** | a mission starting or ending, a death, a knock-out, suspicion and alerts, witnesses, trespassing, disguises, bodies found or hidden, saves, keys |
