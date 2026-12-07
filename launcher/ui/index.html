@@ -55,7 +55,6 @@
         <div class="hero">
           <div class="kicker"><span class="bar"></span><span data-i18n="home.kicker"></span></div>
           <h1><svg class="wordmark big"></svg></h1>
-          <p class="lede" data-i18n="home.lede"></p>
           <div class="actions">
             <button id="play" class="play-btn" disabled>
               <span class="corner tl"></span><span class="corner tr"></span><span class="corner bl"></span><span class="corner br"></span>
@@ -105,7 +104,6 @@
         <div class="page-head">
           <div class="kicker"><span class="bar"></span>Requiem\requiem.ini</div>
           <h2 data-i18n="settings.title"></h2>
-          <p class="lede small" data-i18n="settings.lede"></p>
         </div>
         <div id="settings-lock" class="notice hidden" data-i18n="settings.locked"></div>
         <div id="settings"></div>
@@ -116,35 +114,18 @@
         <div class="page-head">
           <div class="kicker"><span class="bar"></span>Requiem\textures\replace</div>
           <h2 data-i18n="tex.title"></h2>
-          <p class="lede small" data-i18n="tex.lede"></p>
         </div>
         <div class="tex-grid">
           <article class="card" id="card-hd">
-            <header><span class="num">A</span><span data-i18n="tex.get"></span></header>
+            <header><span class="num">HD</span><span data-i18n="tex.title"></span></header>
             <div class="big-line" id="hd-name" data-i18n="tex.scanning"></div>
             <p class="sub" id="hd-size"></p>
-            <p class="sub" data-i18n="tex.getHelp"></p>
             <div class="chips" id="hd-chips"></div>
             <div id="hd-progress" class="progress hidden">
               <div class="progress-head"><span class="stage"></span><span class="value">0 %</span></div>
               <div class="track"><div class="fill"></div></div>
             </div>
-            <footer><button class="ghost accent hidden" id="pack-go"></button><button class="ghost hidden" id="hd-cancel" data-i18n="tex.cancel"></button></footer>
-          </article>
-          <article class="card">
-            <header><span class="num">B</span><span data-i18n="tex.inPlace"></span></header>
-            <div class="stats">
-              <div><b id="tex-count">0</b><span data-i18n="stat.replacements"></span></div>
-            </div>
-            <footer><button class="link" data-folder="textures" data-i18n="card.openFolder"></button></footer>
-          </article>
-          <article class="card">
-            <header><span class="num">C</span><span data-i18n="tex.make"></span></header>
-            <p class="sub" id="hd-time"></p>
-            <p class="sub" data-i18n="tex.makeHelp"></p>
-            <p class="sub" data-i18n="tex.upscalerHelp"></p>
-            <div class="chips" id="upscaler-chips"></div>
-            <footer><button class="ghost hidden" id="hd-go"></button><button class="link" data-url="https://github.com/xinntao/Real-ESRGAN">github.com/xinntao/Real-ESRGAN</button></footer>
+            <footer><button class="ghost accent hidden" id="pack-go"></button><button class="ghost hidden" id="hd-cancel" data-i18n="tex.cancel"></button><button class="link" data-folder="textures" data-i18n="card.openFolder"></button></footer>
           </article>
         </div>
       </section>
@@ -154,7 +135,6 @@
         <div class="page-head">
           <div class="kicker"><span class="bar"></span>Requiem\mods</div>
           <h2 data-i18n="mods.title"></h2>
-          <p class="lede small" data-i18n="mods.lede"></p>
         </div>
         <div id="mods-list" class="list"></div>
         <div class="row-actions"><button class="ghost" data-folder="mods" data-i18n="mods.open"></button><button class="ghost" data-url="https://github.com/Stenda-Group/Requiem/blob/main/sdk/RequiemMod.h" data-i18n="mods.sdk"></button></div>
@@ -171,6 +151,16 @@
         <div class="row-actions"><button class="ghost" id="news-page" data-i18n="news.open"></button></div>
       </section>
     </main>
+  </div>
+
+  <div id="ask" class="ask hidden" role="dialog" aria-modal="true">
+    <div class="ask-box">
+      <header><span class="num">HD</span><span data-i18n="tex.title"></span></header>
+      <div class="big-line" data-i18n="ask.hd.title"></div>
+      <p class="sub" id="ask-size"></p>
+      <label class="check" id="ask-never"><input type="checkbox"><i></i><span data-i18n="ask.never"></span></label>
+      <footer><button class="ghost accent" id="ask-yes" data-i18n="ask.hd.yes"></button><button class="ghost" id="ask-no" data-i18n="ask.hd.no"></button></footer>
+    </div>
   </div>
 
   <div id="toasts"></div>

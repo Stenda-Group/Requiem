@@ -52,12 +52,6 @@ namespace Requiem.Launcher
                     return Game.State();
                 case "hdCheck":
                     return await HdTextures.Check();
-                case "hdGenerate":
-                    {
-                        Dictionary<string, object> result = await HdTextures.Generate(m_form.Send);
-                        result["state"] = Game.State();
-                        return result;
-                    }
                 case "hdDownload":
                     {
                         Dictionary<string, object> result = await HdTextures.Download(m_form.Send);

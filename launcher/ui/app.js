@@ -388,7 +388,6 @@ function renderState() {
 
   $('#rq-version').textContent = s.installed ? t('rq.version', { v: s.installed }) : t('rq.notInstalled');
   countTo($('#stat-textures'), s.textures || 0);
-  countTo($('#tex-count'), s.textures || 0);
 
   const play = $('#play');
   play.disabled = busy || !s.found || !playable(s) || !s.installed || s.running;
@@ -404,14 +403,12 @@ const playable = s => !!(s.supported || s.untested);
 // A generation runs in the launcher, whoever started it (this page may have been reloaded).
 const hdBusy = () => !!(state.hd && state.hd.busy);
 const hdMissing = () => !!(hd && !hd.error && hd.todo > 0);
-// A pack to download (GitHub): the usual way to get them; making them on this PC is the other.
+// The pack to download (GitHub): the only way to get them.
 const hdPack = () => (hd && !hd.error && hd.pack) || null;
 const bytes = n => {
   const gb = n >= 1e9, v = n / (gb ? 1e9 : 1e6);
   return v.toLocaleString(I18n.locale(), { maximumFractionDigits: gb ? 1 : 0 }) + '\u00a0' + t(gb ? 'unit.gb' : 'unit.mb');
 };
-// What the AI does on a recent graphics card: about 0.3 s a texture.
-const hdMinutes = n => Math.max(1, Math.ceil(n * 0.3 / 60));
 
 function renderRelease() {
   const s = state, primary = $('#primary'), withPack = $('#with-pack'), rq = [];
@@ -429,16 +426,15 @@ function renderRelease() {
     if (!s.installed) { label = t('home.install', { v: latest.version }); task = 'install'; }
     else if (newer(latest.version, s.installed)) { label = t('home.update', { v: latest.version }); task = 'install'; }
   }
-  if (!label && s.found && playable(s) && s.installed && hdMissing() && !hdBusy()) { label = t(hdPack() ? 'home.download' : 'home.getPack'); task = 'hd'; }
+  if (!label && s.found && playable(s) && s.installed && hdMissing() && hdPack() && !hdBusy()) { label = t('home.download'); task = 'hd'; }
   primary.dataset.task = task || '';
   primary.classList.toggle('hidden', !label);
   primary.classList.toggle('accent', !!label);
   primary.disabled = busy || hdBusy();
   if (label) primary.textContent = label;
   // installing Requiem goes on with the HD textures, unless the box is unticked
-  withPack.classList.toggle('hidden', !(task === 'install' && hdMissing() && !hdBusy()));
-  if (hdMissing()) withPack.querySelector('span').textContent =
-    hdPack() ? t('home.withDownload', { size: bytes(hdPack().left) }) : t('home.withPack', { min: hdMinutes(hd.todo) });
+  withPack.classList.toggle('hidden', !(task === 'install' && hdMissing() && hdPack() && !hdBusy()));
+  if (hdMissing() && hdPack()) withPack.querySelector('span').textContent = t('home.withDownload', { size: bytes(hdPack().left) });
 }
 
 async function loadLatest() {
@@ -500,30 +496,58 @@ on('progress', m => {
     renderHd();
     // the overview follows the textures too, with room for the count
     let line = t('nav.textures') + ' · ' + stage;
-    if (m.stage === 'generating' && m.total) line += ` · ${hdCount(m)}`;
-    if (m.stage === 'generating' && m.remaining > 0) line += ' · ' + hdLeft(m);
     if (m.stage === 'downloading' && m.size) line += ` · ${bytes(m.received)} / ${bytes(m.size)}`;
     fill($('#install-progress'), line);
   }
 });
-// The last progress of a generation, shown in the card.
+// The last progress of a download, shown in the card.
 let hdRun = null;
-const hdCount = m => `${m.done.toLocaleString(I18n.locale())} / ${m.total.toLocaleString(I18n.locale())}`;
-const hdLeft = m => t('tex.left', { min: Math.max(1, Math.round(m.remaining / 60)) });
 function hideBars() { setTimeout(() => Object.values(bars).forEach(s => $(s).classList.add('hidden')), 1200); }
 
 /* ================================================================== actions */
 
+// Play: the HD textures offered first when they are missing and a pack is published, unless
+// the player said not to ask again.
 $('#play').addEventListener('click', async () => {
   const play = $('#play');
   play.classList.remove('fired'); void play.offsetWidth; play.classList.add('fired');
+  if (hdMissing() && hdPack() && !hdBusy() && localStorage.getItem('requiem.askHd') !== 'never') {
+    const answer = await askHd();
+    if (answer === 'cancel') return;
+    if (answer === 'yes') { if (!(await makeHd())) return; }
+  }
+  await startGame();
+});
+
+// The question of the textures: 'yes', 'no' (play without) or 'cancel' (closed).
+function askHd() {
+  const box = $('#ask'), never = $('#ask-never input');
+  $('#ask-size').textContent = t('ask.hd.size', { size: bytes(hdPack().left) });
+  never.checked = false;
+  box.classList.remove('hidden');
+  return new Promise(done => {
+    const end = answer => {
+      box.classList.add('hidden');
+      if (answer === 'no' && never.checked) localStorage.setItem('requiem.askHd', 'never');
+      box.onclick = $('#ask-yes').onclick = $('#ask-no').onclick = document.onkeydown = null;
+      done(answer);
+    };
+    $('#ask-yes').onclick = () => end('yes');
+    $('#ask-no').onclick = () => end('no');
+    box.onclick = e => { if (e.target === box) end('cancel'); };
+    document.onkeydown = e => { if (e.key === 'Escape') end('cancel'); };
+  });
+}
+
+async function startGame() {
+  const play = $('#play');
   try {
     await call('play');
     toast(t(state.launch === 'direct' ? 'toast.startingDirect' : 'toast.starting'), 'good');
     play.disabled = true;
     setTimeout(refresh, 4000);
   } catch (e) { toast(e.message); }
-});
+}
 
 async function installRequiem() {
   busy = true; renderState();
@@ -541,17 +565,17 @@ async function installRequiem() {
   renderState();
 }
 
-// Downloaded when a pack is published, made on this PC otherwise (or when asked: "make").
-async function makeHd(make) {
-  if (hdBusy()) return;
-  const download = make !== true && !!hdPack();
+// The published pack, downloaded and put in place. True when it went to its end.
+async function makeHd() {
+  if (hdBusy() || !hdPack()) return false;
+  let ok = false;
   if (state.hd) state.hd.busy = true;
   renderState(); renderHd();
   try {
-    const end = await call(download ? 'hdDownload' : 'hdGenerate');
+    const end = await call('hdDownload');
     state = end.state;
-    toast(t(download ? 'toast.hdDownloaded' : 'toast.hdMade'), 'good');
-    if (end.failed) toast(t('toast.hdFailed', { n: end.failed }));
+    toast(t('toast.hdDownloaded'), 'good');
+    ok = true;
   } catch (e) {
     toast(e.message, e.code === 'cancelled' ? 'good' : '');
     await refresh();
@@ -562,10 +586,10 @@ async function makeHd(make) {
   hd = null;
   await loadHd(true);
   renderState();
+  return ok;
 }
 
 $('#primary').addEventListener('click', () => ($('#primary').dataset.task === 'hd' ? makeHd() : installRequiem()));
-$('#hd-go').addEventListener('click', () => makeHd(true));
 $('#pack-go').addEventListener('click', () => makeHd());
 $('#hd-cancel').addEventListener('click', () => call('hdCancel'));
 
@@ -604,15 +628,11 @@ async function loadHd(force) {
 }
 
 function renderHd() {
-  const name = $('#hd-name'), time = $('#hd-time'), size = $('#hd-size'), go = $('#hd-go'), get = $('#pack-go'), chips = [];
+  const name = $('#hd-name'), size = $('#hd-size'), get = $('#pack-go'), chips = [];
   const running = hdBusy(), pack = hdPack(), n = v => v.toLocaleString(I18n.locale());
-  time.textContent = '';
   size.textContent = '';
   if (!state.found) {
     name.textContent = t('game.notFound');
-  } else if (running && hdRun && hdRun.stage === 'generating' && hdRun.total) {
-    name.textContent = hdCount(hdRun);
-    if (hdRun.remaining > 0) { const left = hdLeft(hdRun); time.textContent = left.charAt(0).toUpperCase() + left.slice(1); }
   } else if (running && hdRun && hdRun.stage === 'downloading' && hdRun.size) {
     name.textContent = `${bytes(hdRun.received)} / ${bytes(hdRun.size)}`;
   } else if (!hd) {
@@ -626,19 +646,13 @@ function renderHd() {
     const made = hd.total - hd.todo;
     name.textContent = made > 0 ? t('tex.missing', { todo: n(hd.todo), total: n(hd.total) }) : t('tex.toGet', { total: n(hd.total) });
     size.textContent = pack ? t('tex.packSize', { size: bytes(pack.left) }) : t('tex.noPack');
-    time.textContent = t('tex.time', { min: hdMinutes(hd.todo) });
     if (made > 0) chips.push(chip('chip.partial', 'amber'));
   }
   get.textContent = t(pack && pack.left < pack.size ? 'tex.resume' : 'tex.download');
   get.classList.toggle('hidden', running || !hdMissing() || !pack);
   get.disabled = busy || !state.found;
-  go.textContent = t(hd && !hd.error && hd.todo < hd.total ? 'tex.resume' : 'tex.generate');
-  go.classList.toggle('hidden', running || !hdMissing());
-  go.classList.toggle('accent', !pack);
-  go.disabled = busy || !state.found;
   $('#hd-chips').innerHTML = chips.join('');
   $('#hd-cancel').classList.toggle('hidden', !running);
-  $('#upscaler-chips').innerHTML = state.hd ? chip(state.hd.upscaler ? 'chip.installed' : 'chip.toDownload', state.hd.upscaler ? 'green' : 'amber') : '';
 }
 
 /* ================================================================== settings */
@@ -680,7 +694,6 @@ const SCHEMA = [
   ['textures', [
     ['Textures.replace', 'toggle', 'replace', '1'],
     ['Textures.video_budget_mb', 'segments', 'budget', '2048', [['1024', '1 GB'], ['2048', '2 GB'], ['3072', '3 GB'], ['4096', '4 GB']]],
-    ['Textures.dump', 'toggle', 'dump', '0'],
   ]],
   ['sound', [
     ['Sound.spatial', 'toggle', 'spatial', '1'],
@@ -735,6 +748,8 @@ function label(text) { return text.startsWith('@') ? t(text.slice(1)) : text; }
 function buildSettings() {
   const root = $('#settings');
   root.innerHTML = '';
+  const columns = [0, 1].map(() => { const c = document.createElement('div'); c.className = 'column'; root.appendChild(c); return c; });
+  const heights = [0, 0];
   SCHEMA.forEach(([title, rows], g) => {
     const group = document.createElement('section'); group.className = 'group reveal';
     group.style.setProperty('--i', g + 1);
@@ -746,7 +761,10 @@ function buildSettings() {
       row.appendChild(control(row, key, type, def, extra));
       group.appendChild(row);
     }
-    root.appendChild(group);
+    // the shorter column takes it, counted in rows (a title is worth one)
+    const k = heights[0] <= heights[1] ? 0 : 1;
+    heights[k] += rows.length + 1;
+    columns[k].appendChild(group);
   });
 }
 

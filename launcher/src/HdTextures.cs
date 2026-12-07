@@ -115,7 +115,7 @@ namespace Requiem.Launcher
         // and whether a run is going on.
         public static Dictionary<string, object> State()
         {
-            var state = new Dictionary<string, object> { ["busy"] = Busy, ["upscaler"] = Esrgan.Installed };
+            var state = new Dictionary<string, object> { ["busy"] = Busy };
             if (Game.Folder != null)
                 state["made"] = Game.CountFiles(Generator.Replace(Game.Folder), "*.dds");
             return state;
@@ -154,63 +154,6 @@ namespace Requiem.Launcher
             }
             catch (ObjectDisposedException)
             {
-            }
-        }
-
-        // Makes what is missing. "progress" receives the stage ("upscaler" while Real-ESRGAN is
-        // fetched, "scanning", "generating", "paused" while the game runs, "done"), the share done
-        // and the counts.
-        public static async Task<Dictionary<string, object>> Generate(Action<Dictionary<string, object>> progress)
-        {
-            if (Game.Folder == null)
-                throw new BridgeError("game_not_found");
-            if (s_cancel != null)
-                throw new BridgeError("busy");
-            string game = Game.Folder;
-            s_cancel = new CancellationTokenSource();
-            try
-            {
-                if (!Esrgan.Installed)
-                    await Esrgan.Install(received => progress(Event("upscaler", Math.Min(1, received / (double)Esrgan.SIZE))),
-                                         s_cancel.Token);
-                DateTime said = DateTime.MinValue;
-                Generator.Status end = await Generator.Run(game, new Generator.Options(), s =>
-                {
-                    // a few events a second at most: the page does not need more
-                    lock (progress)
-                    {
-                        bool last = s.Stage == "done" || s.Stage == "paused" || s.Done == s.Total;
-                        if (!last && (DateTime.Now - said).TotalMilliseconds < 400)
-                            return;
-                        said = DateTime.Now;
-                    }
-                    var e = Event(s.Stage, s.Total == 0 ? 1 : s.Done / (double)s.Total);
-                    e["done"] = s.Done;
-                    e["total"] = s.Total;
-                    e["remaining"] = Math.Round(s.Remaining);
-                    progress(e);
-                }, s_cancel.Token);
-                return new Dictionary<string, object>
-                {
-                    ["made"] = end.Done, ["total"] = end.Total, ["failed"] = end.Failed, ["seconds"] = Math.Round(end.Seconds),
-                };
-            }
-            catch (OperationCanceledException)
-            {
-                throw new BridgeError("cancelled");
-            }
-            catch (UnauthorizedAccessException)
-            {
-                throw new BridgeError("write_denied");
-            }
-            catch (IOException e)
-            {
-                throw new BridgeError("write_failed", e.Message);
-            }
-            finally
-            {
-                s_cancel.Dispose();
-                s_cancel = null;
             }
         }
 
