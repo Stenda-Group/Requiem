@@ -211,7 +211,7 @@ try {
             elseif ($name -eq 'RUP') { [Requiem.Input]::mouse_event(0x0010, 0, 0, 0, [UIntPtr]::Zero) }     # …and let go
             elseif ($name -eq 'X2DOWN') { [Requiem.Input]::mouse_event(0x0080, 0, 0, 2, [UIntPtr]::Zero) }  # upper side button held (Instinct)…
             elseif ($name -eq 'X2UP') { [Requiem.Input]::mouse_event(0x0100, 0, 0, 2, [UIntPtr]::Zero) }    # …and let go
-            elseif ($name -match '^WHEEL(UP|DOWN)$') { [Requiem.Input]::mouse_event(0x0800, 0, 0, [uint32]$(if ($Matches[1] -eq 'UP') { 120 } else { -120 -band 0xFFFFFFFF }), [UIntPtr]::Zero) }
+            elseif ($name -match '^WHEEL(UP|DOWN)$') { [Requiem.Input]::mouse_event(0x0800, 0, 0, [uint32]$(if ($Matches[1] -eq 'UP') { 120 } else { 4294967176 }), [UIntPtr]::Zero) }
             elseif ($name -match '^DIK([0-9A-Fa-f]{2})(?:\*([\d.]+))?$') { [Requiem.Input]::HoldDik([Convert]::ToByte($Matches[1], 16), [int]([double]$(if ($Matches[2]) { $Matches[2] } else { 0.06 }) * 1000)) }
             elseif ($name -match '^(\w+)\*([\d.]+)$') { [Requiem.Input]::Hold([byte]$codes[$Matches[1].ToUpper()], [int]([double]$Matches[2] * 1000)) }
             else { [Requiem.Input]::Key([byte]$codes[$name.ToUpper()]) }

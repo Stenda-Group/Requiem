@@ -85,6 +85,12 @@ namespace
     };
     std::atomic<Direct> g_direct{Direct::Off};
     ULONGLONG g_directSince = 0;
+    // The weapon selection must run a moment before its button is pressed: it is what builds
+    // the custom weapons' models (the Silverballer and its upgrades). Pressed as soon as it
+    // existed, the Silverballer came into the mission invisible, in the hand as in the
+    // inventory. 2 s, measured enough, under Requiem's loading screen.
+    constexpr ULONGLONG WEAPONS_SETTLE_MS = 2000;
+    ULONGLONG g_buttonSince = 0;            // the weapon selection opened
     ULONGLONG g_directInMission = 0;          // the mission's first frame, the cover lifted a moment later
 
     std::mutex g_lock;
@@ -320,7 +326,7 @@ namespace
             DirectOff("still not in the mission after 60 s, the game's screens are shown again");
             return;
         }
-        if (step == Direct::Button && IsBriefing(scene))
+        if (step == Direct::Button && IsBriefing(scene) && now - g_buttonSince >= WEAPONS_SETTLE_MS)
             if (void* button = g_launchButton.load())
             {
                 g_launchButton = nullptr;
@@ -859,6 +865,7 @@ const char* Campaign::WindowInstead(const char* name)
     if (_stricmp(name, "MissionBriefing") != 0 && _stricmp(name, "BriefingStandalone") != 0)
         return nullptr;
     g_direct = Direct::Button;
+    g_buttonSince = GetTickCount64();
     Log::Write("Campaign: \"%s\" replaced by the weapon selection, unseen", name);
     return "WeaponSelectMenu";
 }
