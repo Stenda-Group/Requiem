@@ -343,6 +343,17 @@ std::vector<Awareness::Watcher> Awareness::Watchers()
     return g_watchers;
 }
 
+bool Awareness::Head(void* actor, float world[3])
+{
+    Actors::Group g;
+    float local[3];
+    if (!actor || !Actors::GroupOf(actor, g) || !HeadOf(actor, local))
+        return false;
+    for (int i = 0; i < 3; ++i)
+        world[i] = g.pos[i] + local[0] * g.mat[i] + local[1] * g.mat[3 + i] + local[2] * g.mat[6 + i];
+    return true;
+}
+
 bool Awareness::Find(void* actor, Watcher& watcher)
 {
     std::lock_guard lock(g_lock);

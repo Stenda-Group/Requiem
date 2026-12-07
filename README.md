@@ -25,8 +25,8 @@
 
 ## What it does
 
-- 🖥️ **Any screen** — up to 4K and 32:9, wider field of view, a bigger HUD, borderless window.
-- 🎨 **Sharper pictures** — HD textures enlarged by an AI upscaler (keeping the grain of skin and cloth), downloaded by the launcher or made on your own PC, antialiasing, ambient occlusion (SSAO, at half size on slower cards), sharpening, a glow around light, softer light and livelier colours (each level's dull tint can be toned down), better shadows and filtering.
+- 🖥️ **Any screen** — up to 4K and 32:9, wider field of view, a bigger HUD, borderless window, fullscreen without the exclusive mode (other windows show over the game, black bars around a picture narrower than the screen).
+- 🎨 **Sharper pictures** — HD textures enlarged by an AI upscaler (keeping the grain of skin and cloth), downloaded by the launcher, antialiasing, ambient occlusion (SSAO, at half size on slower cards), sharpening, a glow around light, softer light and livelier colours (each level's dull tint can be toned down), better shadows and filtering.
 - 🏃 **High frame rates** — 47 no longer gets stuck in doorways above 60 fps, with no frame cap.
 - 🎮 **Xbox controller**, menus included.
 - 👁️ **Instinct** — hold the upper side button of the mouse (or a controller button, both can be changed): the world turns grey and muffled, and the people around 47 are outlined through the walls, moving live; targets in red, and a white dot over whoever can see through his disguise.
@@ -39,7 +39,7 @@
 - 🚀 **A launcher** — install, update, settings and mods in one window, in five languages.
 - 📸 **Photo mode** — the game stands still and the camera flies free: focal length, tilt, depth of field, filters, exposure, vignette, grain and cinema bars; a PNG without the interface.
 - 🎛️ **An in-game menu** — player options, no clip that flies where you look and free camera (the view stays inside the level, never in the white void), every mission unlocked, places remembered per mission, and a Developer tab with the engine's wireframe view.
-- 🔌 **Mods** as plain DLLs, with a [one-header SDK](sdk/RequiemMod.h): the game's events, its people and who they are, what they make of 47, how they die, a HUD of their own, a tab in the F9 menu and a button in the game's main menu. For example [RouletteBM](https://github.com/Stenda-Group/RouletteBM), contracts drawn at random.
+- 🔌 **Mods** as plain DLLs, with a [one-header SDK](sdk/RequiemMod.h): the game's events, its people and who they are, what they make of 47, how they die, photos of them and of the level's weapons, a HUD of their own, a tab in the F9 menu and a button in the game's main menu. For example [RouletteBM](https://github.com/Stenda-Group/RouletteBM), contracts drawn at random.
 
 ## Install
 

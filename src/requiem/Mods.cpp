@@ -1,3 +1,6 @@
+#include "Studio.h"
+#include "Pattern.h"
+#include "FreeCam.h"
 #include "Mods.h"
 #include "Actors.h"
 #include "Awareness.h"
@@ -20,6 +23,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
@@ -79,6 +83,7 @@ namespace
     {
         return Render::Get().window;
     }
+
 
     void ApiNotify(const char* text)
     {
@@ -344,6 +349,123 @@ namespace
         if (offset > 0x400 || !Read(static_cast<const uint8_t*>(tpl) + offset, type) || type <= 0 || type > 400)
             return -1;
         return type;
+    }
+
+    bool KnownActor(void* handle);
+
+    // --- Version 4: photos ---------------------------------------------------------------
+
+    int ActorPhotoAt(void* handle, int framing, float yaw, int width, int height, const char* path)
+    {
+        if (!path || !path[0] || (framing != REQUIEM_PHOTO_FACE && framing != REQUIEM_PHOTO_BODY))
+            return 0;
+        if (handle && !KnownActor(handle))
+            return 0;
+        const int length = MultiByteToWideChar(CP_UTF8, 0, path, -1, nullptr, 0);
+        if (length <= 1)
+            return 0;
+        std::wstring wide(size_t(length - 1), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, path, -1, wide.data(), length);
+        return Studio::Request(handle, Studio::Framing(framing), width, height, wide, 0.f, yaw);
+    }
+
+    int ApiActorPhoto(void* handle, int framing, int width, int height, const char* path)
+    {
+        return ActorPhotoAt(handle, framing, std::numeric_limits<float>::quiet_NaN(), width, height, path);
+    }
+
+    int ApiActorPhotoFrom(void* handle, int framing, float yaw, int width, int height, const char* path)
+    {
+        if (!std::isfinite(yaw) || std::fabs(yaw) > 3.2f)
+            return 0;
+        return ActorPhotoAt(handle, framing, yaw, width, height, path);
+    }
+
+    int ApiPhotoState(int ticket)
+    {
+        return Studio::State(ticket);
+    }
+
+    // The length a weapon of each RequiemWeapon is photographed for, in cm.
+    float WeaponLength(int weapon)
+    {
+        switch (weapon)
+        {
+        case REQUIEM_WEAPON_SHOTGUN: case REQUIEM_WEAPON_ASSAULT_RIFLE: return 110.f;
+        case REQUIEM_WEAPON_SNIPER: return 130.f;
+        case REQUIEM_WEAPON_SMG: return 70.f;
+        case REQUIEM_WEAPON_MELEE: return 65.f;
+        default: return 45.f;
+        }
+    }
+
+    // A weapon of that kind in the level: every ZHM3ItemWeapon among its objects (known by the
+    // vtable its RTTI names), of that kind, placed somewhere. One lying around if there is one,
+    // else one someone holds; never 47's, which wait in his inventory out of sight.
+    void* FindWeapon(int weapon)
+    {
+        static void* const* table = nullptr;
+        static bool looked = false;
+        if (!looked)
+        {
+            looked = true;
+            table = Pattern::Vtable(Pattern::GameImage(), "ZHM3ItemWeapon");
+        }
+        if (!table)
+            return nullptr;
+        void* held = nullptr;
+        void* lyingPoor = nullptr;
+        void* hitman = Player::HitmanObject();
+        unsigned empty = 0;
+        for (uint32_t ref = 1; ref < 0x40000 && empty < 0x4000; ++ref)
+        {
+            void* object = Awareness::Object(ref);
+            if (!object)
+            {
+                ++empty;
+                continue;
+            }
+            empty = 0;
+            const void* vt = nullptr;
+            uint32_t tpl = 0;
+            if (!Read(object, vt) || vt != table || !Read(static_cast<const uint8_t*>(object) + ITEM_TEMPLATE, tpl) ||
+                WeaponOfType(TemplateType(Awareness::Object(tpl))) != weapon)
+                continue;
+            float mat[9], pos[3];
+            if (!FreeCam::RootTM(object, mat, pos) || (pos[0] == 0.f && pos[1] == 0.f && pos[2] == 0.f))
+                continue;
+            uint32_t owner = 0;
+            Read(static_cast<const uint8_t*>(object) + ITEM_OWNER, owner);
+            // A fire extinguisher is a melee weapon too, but a poor picture of one.
+            const uint8_t* base = nullptr;
+            char name[128] = {};
+            if (Read(static_cast<const uint8_t*>(object) + BASE_GEOM, base))
+                CopyName(base, name, sizeof(name));
+            const bool poor = std::strstr(name, "Extinguisher") != nullptr;
+            if (!owner && !poor)
+                return object;
+            if (!owner && !lyingPoor)
+                lyingPoor = object;
+            else if (owner && Awareness::Object(owner) != hitman && !held)
+                held = object;
+        }
+        return lyingPoor ? lyingPoor : held;
+    }
+
+    int ApiWeaponPhoto(int weapon, int width, int height, const char* path)
+    {
+        if (!path || !path[0] || weapon <= REQUIEM_WEAPON_UNKNOWN || weapon > REQUIEM_WEAPON_EXPLOSIVE ||
+            !Player::InMission())
+            return 0;
+        void* object = FindWeapon(weapon);
+        if (!object)
+            return 0;
+        const int length = MultiByteToWideChar(CP_UTF8, 0, path, -1, nullptr, 0);
+        if (length <= 1)
+            return 0;
+        std::wstring wide(size_t(length - 1), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, path, -1, wide.data(), length);
+        return Studio::Request(object, Studio::Framing::Item, width, height, wide, WeaponLength(weapon));
     }
 
     // "Clothbundles!HMAS_ChileanGuard_03" gives "ChileanGuard": every variant of a uniform is one disguise.
@@ -730,6 +852,10 @@ void Mods::Load()
     g_api.MainMenuButton = &ApiMainMenuButton;
     g_api.OpenGameWindow = &ApiOpenGameWindow;
     g_api.GameWindow = &ApiGameWindow;
+    g_api.ActorPhoto = &ApiActorPhoto;
+    g_api.PhotoState = &ApiPhotoState;
+    g_api.WeaponPhoto = &ApiWeaponPhoto;
+    g_api.ActorPhotoFrom = &ApiActorPhotoFrom;
     Overlay::ModApi(g_api); // scene, language, drawing and menu
 
     const std::wstring folder = Game::RequiemFolder() + L"\\mods";

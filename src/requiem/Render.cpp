@@ -20,6 +20,7 @@
 #include "Overlay.h"
 #include "Pattern.h"
 #include "Screenshot.h"
+#include "Studio.h"
 #include "Settings.h"
 #include "UiScale.h"
 
@@ -127,10 +128,10 @@ namespace
 
     void LogParameters(const char* when, const D3DPRESENT_PARAMETERS& p)
     {
-        Log::Write("%s: %ux%u, %s, %u Hz, format %d, antialiasing %d (quality %lu), interval 0x%X", when,
+        Log::Write("%s: %ux%u, %s, %u Hz, format %d, antialiasing %d (quality %lu), interval 0x%X, swap effect %d, %u back buffers, flags 0x%lX", when,
                    p.BackBufferWidth, p.BackBufferHeight, p.Windowed ? "windowed" : "fullscreen",
                    p.FullScreen_RefreshRateInHz, p.BackBufferFormat, p.MultiSampleType, p.MultiSampleQuality,
-                   p.PresentationInterval);
+                   p.PresentationInterval, p.SwapEffect, p.BackBufferCount, p.Flags);
     }
 
     void CountFrame()
@@ -161,6 +162,7 @@ namespace
     void BeforePresent(IDirect3DDevice9* device, IDirect3DSurface9* backBuffer)
     {
         CountFrame();
+        Studio::AfterScene(device, backBuffer);
         Overlay::Draw(device);
         Screenshot::AfterFrame(device, backBuffer, g_state.frames);
     }
@@ -210,6 +212,83 @@ namespace
     LONG g_frameStyle = 0, g_frameExStyle = 0;
     bool g_framed = true;
 
+    // Fullscreen without the exclusive mode. Asked for fullscreen (Window 0) with the borderless
+    // setting on, the device is made in a window instead, which covers the whole screen without
+    // a frame: the picture is the same, Alt+Tab is instant, and other windows can be shown over
+    // the game (a mod's page, the Steam overlay). The game is given back its own parameters, with
+    // its fullscreen kept, so that it never knows.
+    bool g_heldFullscreen = false;
+
+    D3DPRESENT_PARAMETERS HoldFullscreen(const D3DPRESENT_PARAMETERS& asked)
+    {
+        D3DPRESENT_PARAMETERS p = asked;
+        g_heldFullscreen = !asked.Windowed && Config::Get().borderless;
+        if (!g_heldFullscreen)
+            return p;
+        p.Windowed = TRUE;
+        p.FullScreen_RefreshRateInHz = 0;
+        // a window only takes these three
+        if (p.PresentationInterval != D3DPRESENT_INTERVAL_DEFAULT && p.PresentationInterval != D3DPRESENT_INTERVAL_ONE &&
+            p.PresentationInterval != D3DPRESENT_INTERVAL_IMMEDIATE)
+            p.PresentationInterval = D3DPRESENT_INTERVAL_ONE;
+        Log::Write("Fullscreen kept in a window covering the screen (no exclusive mode)");
+        return p;
+    }
+
+    // Black bars around the picture when its shape is not the screen's (a 16:9 picture on a 21:9
+    // screen): a black window of the screen's size right behind the game's, as a screen in
+    // fullscreen would show them. Hidden with the game when it is minimised.
+    HWND g_backdrop = nullptr;
+    bool g_backdropWanted = false;
+
+    LRESULT CALLBACK BackdropProc(HWND window, UINT message, WPARAM w, LPARAM l)
+    {
+        if (message == WM_MOUSEACTIVATE)
+            return MA_NOACTIVATE;
+        return DefWindowProcW(window, message, w, l);
+    }
+
+    void PlaceBackdrop()
+    {
+        const HWND game = g_state.window;
+        if (!g_backdropWanted || !game || !IsWindow(game) || IsIconic(game) || !IsWindowVisible(game))
+        {
+            if (g_backdrop)
+                ShowWindow(g_backdrop, SW_HIDE);
+            return;
+        }
+        if (!g_backdrop)
+        {
+            WNDCLASSW type{};
+            type.lpfnWndProc = &BackdropProc;
+            type.hInstance = GetModuleHandleW(nullptr);
+            type.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+            type.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+            type.lpszClassName = L"RequiemBackdrop";
+            RegisterClassW(&type);
+            g_backdrop = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"RequiemBackdrop", L"", WS_POPUP, 0, 0, 0,
+                                         0, nullptr, nullptr, type.hInstance, nullptr);
+            if (!g_backdrop)
+                return;
+        }
+        MONITORINFO monitor{sizeof(monitor)};
+        GetMonitorInfoW(MonitorFromWindow(game, MONITOR_DEFAULTTONEAREST), &monitor);
+        const RECT& r = monitor.rcMonitor;
+        SetWindowPos(g_backdrop, game, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+
+    // What the runtime wrote back (buffer count, sizes) goes back to the game, not the window.
+    void GiveBack(D3DPRESENT_PARAMETERS& game, const D3DPRESENT_PARAMETERS& used)
+    {
+        const BOOL windowed = game.Windowed;
+        const UINT refresh = game.FullScreen_RefreshRateInHz;
+        const UINT interval = game.PresentationInterval;
+        game = used;
+        game.Windowed = windowed;
+        game.FullScreen_RefreshRateInHz = refresh;
+        game.PresentationInterval = interval;
+    }
+
     void WindowStyle(bool borderless)
     {
         HWND window = g_state.window;
@@ -224,7 +303,28 @@ namespace
         MONITORINFO monitor{sizeof(monitor)};
         GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor);
         const RECT& screen = monitor.rcMonitor;
-        if (borderless)
+        if (g_heldFullscreen)
+        {
+            // the game asked for fullscreen: the picture as large as the screen allows, its shape
+            // kept, black bars around it if the shapes differ
+            if (g_framed)
+            {
+                g_frameStyle = GetWindowLongW(window, GWL_STYLE);
+                g_frameExStyle = GetWindowLongW(window, GWL_EXSTYLE);
+            }
+            const int sw = screen.right - screen.left, sh = screen.bottom - screen.top;
+            const double scale = std::min(sw / double(std::max(1, width)), sh / double(std::max(1, height)));
+            const int w = std::min(sw, int(width * scale + 0.5)), h = std::min(sh, int(height * scale + 0.5));
+            SetWindowLongW(window, GWL_STYLE, (g_frameStyle & ~FRAME) | WS_POPUP);
+            SetWindowLongW(window, GWL_EXSTYLE, g_frameExStyle & ~(FRAME_EX | WS_EX_TOPMOST));
+            SetWindowPos(window, HWND_NOTOPMOST, screen.left + (sw - w) / 2, screen.top + (sh - h) / 2, w, h,
+                         SWP_FRAMECHANGED | SWP_NOACTIVATE);
+            g_framed = false;
+            g_backdropWanted = w < sw - 1 || h < sh - 1;
+            PlaceBackdrop();
+            Log::Write("Fullscreen window: %dx%d picture shown %dx%d on the %dx%d screen", width, height, w, h, sw, sh);
+        }
+        else if (borderless)
         {
             if (g_framed)
             {
@@ -263,12 +363,18 @@ namespace
         Post::BeforeReset();
         Instinct::BeforeReset();
         FreeCam::BeforeReset();
+        Studio::BeforeReset();
         Textures::BeforeReset(device);
-        const HRESULT hr = o_Reset(device, parameters);
+        D3DPRESENT_PARAMETERS used{};
+        if (parameters)
+            used = HoldFullscreen(*parameters);
+        const HRESULT hr = o_Reset(device, parameters ? &used : nullptr);
+        if (parameters)
+            GiveBack(*parameters, used);
         if (SUCCEEDED(hr) && parameters)
         {
-            g_state.parameters = *parameters;
-            if (parameters->Windowed)
+            g_state.parameters = used;
+            if (used.Windowed)
             {
                 g_framed = true; // a change of mode may have given the window its frame back
                 if (Config::Get().borderless)
@@ -462,7 +568,12 @@ namespace
         if (parameters)
             LogParameters("Requested parameters", *parameters);
 
-        const HRESULT hr = o_CreateDevice(d3d, adapter, type, window, behavior, parameters, result);
+        D3DPRESENT_PARAMETERS used{};
+        if (parameters)
+            used = HoldFullscreen(*parameters);
+        const HRESULT hr = o_CreateDevice(d3d, adapter, type, window, behavior, parameters ? &used : nullptr, result);
+        if (parameters)
+            GiveBack(*parameters, used);
         if (FAILED(hr) || !result || !*result)
         {
             Log::Write("CreateDevice: failed 0x%08lX", hr);
@@ -472,7 +583,7 @@ namespace
         g_state.device = *result;
         g_state.window = window ? window : (parameters ? parameters->hDeviceWindow : nullptr);
         if (parameters)
-            g_state.parameters = *parameters;
+            g_state.parameters = used;
         HookDevice(*result);
         if (Config::Get().borderless)
             WindowStyle(true);
@@ -536,4 +647,16 @@ const Render::State& Render::Get()
 void Render::ApplyWindowStyle()
 {
     WindowStyle(Config::Get().borderless);
+}
+
+bool Render::HeldFullscreen()
+{
+    return g_heldFullscreen;
+}
+
+void Render::GameWindowMessage(unsigned message)
+{
+    // the black bars follow the game: minimised, restored, brought back in front
+    if (g_backdropWanted && (message == WM_SIZE || message == WM_ACTIVATE || message == WM_SHOWWINDOW))
+        PlaceBackdrop();
 }

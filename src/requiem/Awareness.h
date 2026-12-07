@@ -67,6 +67,9 @@ namespace Awareness
     // One actor of the list of this frame; false if he is not in it.
     bool Find(void* actor, Watcher& watcher);
 
+    // The base of an actor's skull in the world (47 included), read now; false if it cannot be read.
+    bool Head(void* actor, float world[3]);
+
     // The object a ZREF names (ZGeomBuffer::GeomRefToPtr), or nullptr.
     void* Object(uint32_t ref);
 }

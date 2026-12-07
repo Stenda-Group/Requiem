@@ -32,6 +32,9 @@
  * functions of the "Drawing" and "Menu" parts of RequiemApi (and Log). A mod built against
  * version 3 that sets them must check api->version >= 3 first: an older Requiem has no room
  * for them in its RequiemEvents.
+ *
+ * Version 4 adds photos of the mission's people and weapons (ActorPhoto, ActorPhotoFrom,
+ * WeaponPhoto, PhotoState).
  */
 #ifndef REQUIEM_MOD_H
 #define REQUIEM_MOD_H
@@ -45,7 +48,7 @@
 #endif
 
 /* Raised when RequiemApi gains functions (added at the end: older mods keep working). */
-#define REQUIEM_API_VERSION 3
+#define REQUIEM_API_VERSION 4
 
 /* RequiemActor.kind */
 enum RequiemActorKind
@@ -118,6 +121,13 @@ enum RequiemRatingCount
     REQUIEM_BLOOD_TRAILS = 10,
     REQUIEM_SPOTTED = 11,
     REQUIEM_RATING_COUNTS = 12
+};
+
+/* RequiemApi.ActorPhoto (version 4) */
+enum RequiemPhotoFraming
+{
+    REQUIEM_PHOTO_FACE = 0, /* head and shoulders */
+    REQUIEM_PHOTO_BODY = 1  /* from head to foot: the clothes */
 };
 
 /* A colour for the drawing and menu functions: REQUIEM_RGBA(255, 255, 255, 255) is opaque white. */
@@ -299,8 +309,32 @@ typedef struct RequiemApi
        the next frame. 0 during a mission. */
     int (*OpenGameWindow)(const char* name);
     /* The game's window (an HWND), for a mod that places a window of its own over it; NULL until
-       the game has made it. No other window shows over the game in fullscreen: only in a window. */
+       the game has made it. Other windows show over it in a window, and in fullscreen when Requiem
+       keeps the fullscreen in a window (its "borderless" setting, on by default); not in the game's
+       own exclusive fullscreen. */
     void* (*GameWindow)(void);
+
+    /* --- Version 4: photos of the mission's people and weapons (check api->version >= 4) --- */
+
+    /* A photo of the actor (NULL: 47), seen from where he looks, with the game's own camera:
+       RequiemPhotoFraming, width x height pixels (16 to 1024), written as a JPEG to path (UTF-8,
+       folders made). Photos are taken one after the other over the next frames; meanwhile the
+       game stands still, its HUD is hidden and the screen keeps the picture it showed before the
+       first one. Returns a ticket (> 0) for PhotoState; 0 outside a mission or for a size out of
+       range. */
+    int (*ActorPhoto)(void* handle, int framing, int width, int height, const char* path);
+    /* 0 while the photo waits, 1 once its file is written, -1 if it could not be taken (the actor
+       gone, the mission over, the file not written). */
+    int (*PhotoState)(int ticket);
+    /* A photo of a weapon of that kind (RequiemWeapon) found in the level, seen from above at an
+       angle: one lying around if there is one, else one someone holds; never 47's own, which
+       wait out of sight in his inventory (fiber wire, Silverballers, syringes, bomb). As
+       ActorPhoto otherwise; 0 when the level has none. */
+    int (*WeaponPhoto)(int weapon, int width, int height, const char* path);
+    /* As ActorPhoto, from one side only: "yaw" radians around the actor from where he looks
+       (positive: towards his left), one try at that angle. Several of them, kept apart, let the
+       mod choose afterwards the one where nothing stands in front of him. */
+    int (*ActorPhotoFrom)(void* handle, int framing, float yaw, int width, int height, const char* path);
 } RequiemApi;
 
 typedef struct RequiemModInfo

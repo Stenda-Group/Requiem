@@ -214,6 +214,14 @@ namespace
             Render::ApplyWindowStyle();
             return 0;
         }
+        if (message == WM_SIZE || message == WM_ACTIVATE || message == WM_SHOWWINDOW)
+            Render::GameWindowMessage(message);
+        // Fullscreen kept in a window: the game's window must not stay "always on top", or it covers
+        // every window a mod opens over it. It becomes so without asking when it comes back in front
+        // right below an always-on-top window (an overlay, a mod's window, the IME window they own):
+        // it goes back among the ordinary windows, at their top.
+        if (message == WM_WINDOWPOSCHANGED && Render::HeldFullscreen() && (GetWindowLongW(window, GWL_EXSTYLE) & WS_EX_TOPMOST))
+            SetWindowPos(window, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         if (message == WM_ACTIVATE)
             Log::Write("Game window %s", LOWORD(w) ? "activated" : "deactivated");
         else if (message == WM_KILLFOCUS)
@@ -587,13 +595,17 @@ namespace
         Settings& settings = Config::Get();
 
         SectionTitle("Window");
+        const bool held = Render::HeldFullscreen();
         ImGui::BeginDisabled(!render.parameters.Windowed);
-        if (ImGui::Checkbox("Without frame (borderless)", &settings.borderless))
+        if (ImGui::Checkbox("Without frame (borderless)", &settings.borderless) && !held)
             Render::ApplyWindowStyle();
         ImGui::EndDisabled();
-        Note(render.parameters.Windowed
+        Note(held ? "Fullscreen in a window covering the screen, without the exclusive mode: Alt+Tab is instant "
+                    "and other windows (a mod's page, Steam's) show over the game. Changed, it applies at the next "
+                    "start."
+             : render.parameters.Windowed
                  ? "No title bar nor frame, centred on the screen: at the screen's resolution, the game covers it "
-                   "exactly, and Alt+Tab is instant."
+                   "exactly, and Alt+Tab is instant. In fullscreen, no exclusive mode."
                  : "For the windowed mode (Window 1 in HitmanBloodMoney.ini).");
 
         SectionTitle("Resolution");

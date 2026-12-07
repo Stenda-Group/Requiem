@@ -91,6 +91,7 @@ add_library(Requiem SHARED
     src/requiem/Rating.cpp
     src/requiem/Arsenal.cpp
     src/requiem/Photo.cpp
+    src/requiem/Studio.cpp
     src/requiem/Post.cpp
     src/requiem/Developer.cpp
     src/requiem/Fxaa.cpp
@@ -115,7 +116,7 @@ target_include_directories(Requiem PRIVATE
     ${imgui_SOURCE_DIR}/backends
     ${json_SOURCE_DIR}/include
 )
-target_link_libraries(Requiem PRIVATE d3d9 dxguid user32 gdi32 winhttp bcrypt shell32 ole32 windowscodecs)
+target_link_libraries(Requiem PRIVATE d3d9 dxguid user32 gdi32 winhttp bcrypt shell32 ole32 oleaut32 windowscodecs)
 # Requiem's own sounds are built into the DLL (assets/sounds, found through the include path).
 set(REQUIEM_RC_DEFINITIONS "REQUIEM_VERSION_COMMAS=${REQUIEM_VERSION_COMMAS}")
 if(EXISTS "${CMAKE_SOURCE_DIR}/assets/sounds/instinct.wav")

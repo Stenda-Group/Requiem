@@ -2,7 +2,7 @@
 # the last key of -Keys), closes the game, prints the log and converts the screenshot to PNG.
 #
 #   powershell -File tools\test.ps1 [-Frame 300] [-Timeout 60] [-Fullscreen] [-Menu] [-Resolution 3440x1440]
-#                                   [-Keys "12:DOWN 1:SPACE 3:NUM7 1:W*2.5 3:F12"]  (W*2.5: W held 2.5 s) [-Scene M00\M00_main.gms] [-Set "Display.ui_scale=2"] [-Output <folder>]
+#                                   [-Keys "12:DOWN 1:SPACE 3:NUM7 1:W*2.5 3:F12"]  (W*2.5: W held 2.5 s) (SCREEN: the whole screen) [-Scene M00\M00_main.gms] [-Set "Display.ui_scale=2"] [-Output <folder>]
 #
 # requiem.ini and HitmanBloodMoney.ini are put back as they were before the test.
 param(
@@ -119,12 +119,12 @@ foreach ($pair in ($Set -split '\s+' | Where-Object { $_ })) {
     [Requiem.Ini]::WritePrivateProfileString($section, $name, $value, $ini) | Out-Null
 }
 
-# Windowed test (no display mode change) unless -Fullscreen; HitmanBloodMoney.ini is put
+# Windowed test unless -Fullscreen (Window 0: fullscreen); HitmanBloodMoney.ini is put
 # back as it was afterwards.
 $gameIni = Join-Path $Game 'HitmanBloodMoney.ini'
 $gameIniBefore = [IO.File]::ReadAllBytes($gameIni)
 $text = [Text.Encoding]::Default.GetString($gameIniBefore)
-if (-not $Fullscreen) { $text = $text -replace '(?m)^Window\s+\d+', 'Window 1' }
+$text = $text -replace '(?m)^Window\s+\d+', $(if ($Fullscreen) { 'Window 0' } else { 'Window 1' })
 if ($Resolution) { $text = $text -replace '(?m)^Resolution\s+\S+', "Resolution $Resolution" }
 if ($Scene) { $text = $text -replace '(?m)^DefaultScene=.*$', "DefaultScene=$Scene" }
 [IO.File]::WriteAllBytes($gameIni, [Text.Encoding]::Default.GetBytes($text))
@@ -178,6 +178,19 @@ try {
                 $g.Dispose(); $bmp.Dispose()
                 "Screenshot: $png"
                 $grabbed = $true
+            }
+            elseif ($name -eq 'SCREEN') {
+                # The whole screen the game is on, other windows included (a mod's window over the game).
+                Add-Type -AssemblyName System.Drawing
+                Add-Type -AssemblyName System.Windows.Forms
+                $area = [Windows.Forms.Screen]::FromHandle($window).Bounds
+                $bmp = New-Object Drawing.Bitmap $area.Width, $area.Height
+                $g = [Drawing.Graphics]::FromImage($bmp)
+                $g.CopyFromScreen($area.X, $area.Y, 0, 0, $bmp.Size)
+                $png = Join-Path $Output ('screen_' + (Get-Date -Format 'yyyyMMdd_HHmmss') + '.png')
+                $bmp.Save($png, [Drawing.Imaging.ImageFormat]::Png)
+                $g.Dispose(); $bmp.Dispose()
+                "Screen: $png"
             }
             elseif ($name -eq 'F12') {
                 $event = $null

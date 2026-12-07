@@ -6,6 +6,7 @@
 #include "Photo.h"
 #include "Player.h"
 #include "Settings.h"
+#include "Studio.h"
 
 #include <windows.h>
 #include <MinHook.h>
@@ -346,6 +347,47 @@ namespace
     void __fastcall h_FrameUpdate(void* self, void* /*edx*/)
     {
         o_FrameUpdate(self);
+        // A mod's photo (Studio): the camera stands in front of the person photographed. As for
+        // the free camera, the game's controller is switched off meanwhile, or it puts the camera
+        // back behind 47; switched on again once the photos are taken (unless the free camera
+        // flies it).
+        static void* studioCamera = nullptr;
+        float studioMat[9], studioPos[3];
+        if (Studio::Pose(studioMat, studioPos) && IsMain(self))
+        {
+            __try
+            {
+                const bool flown = g_flight.flying && g_flight.camera == self;
+                if (studioCamera != self && !flown)
+                {
+                    reinterpret_cast<FnVoid>((*reinterpret_cast<void***>(self))[VT_DEACTIVATE / 4])(self);
+                    studioCamera = self;
+                }
+                void* geom = *reinterpret_cast<void**>(static_cast<uint8_t*>(self) + CAMERA_GEOM);
+                if (geom)
+                    reinterpret_cast<FnSetRootTM>((*reinterpret_cast<void***>(geom))[VT_SET_ROOT_TM / 4])(geom, studioMat,
+                                                                                                        studioPos);
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+            }
+            return;
+        }
+        if (studioCamera && !Studio::Shooting())
+        {
+            void* camera = studioCamera;
+            studioCamera = nullptr;
+            if (IsMain(camera) && !(g_flight.flying && g_flight.camera == camera))
+            {
+                __try
+                {
+                    reinterpret_cast<FnVoid>((*reinterpret_cast<void***>(camera))[VT_ACTIVATE / 4])(camera);
+                }
+                __except (EXCEPTION_EXECUTE_HANDLER)
+                {
+                }
+            }
+        }
         if (!Config::Get().freeCam || !g_getRootTM || !IsMain(self))
             return;
         __try
@@ -642,4 +684,19 @@ void FreeCam::LookAt(const float target[3], const float* side)
     }
     if (g_available && Player::InMission())
         Config::Get().freeCam = true;
+}
+
+bool FreeCam::RootTM(const void* geom, float mat[9], float pos[3])
+{
+    if (!g_getRootTM || !geom)
+        return false;
+    __try
+    {
+        g_getRootTM(const_cast<void*>(geom), mat, pos);
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
 }

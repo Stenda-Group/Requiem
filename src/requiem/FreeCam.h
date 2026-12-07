@@ -38,6 +38,8 @@ namespace FreeCam
 
     // Where the game's camera is (free or not): rows forward, up, right; game thread only.
     bool View(float mat[9], float pos[3]);
+    // Any geometry's place in the world (ZGEOM::GetRootTM); false if it cannot be read.
+    bool RootTM(const void* geom, float mat[9], float pos[3]);
 
     // The view never leaves the level while flying (free camera, or no clip: Player says so
     // each frame). The game draws the rooms seen from the room the camera is in; out of every

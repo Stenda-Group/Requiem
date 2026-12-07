@@ -8,6 +8,7 @@
 #include "Overlay.h"
 #include "Pattern.h"
 #include "Settings.h"
+#include "Studio.h"
 
 #include <MinHook.h>
 #include <windows.h>
@@ -660,7 +661,8 @@ void Player::Frame()
     // Photo mode: the game almost stopped while the free camera flies (the camera keeps its
     // own clock). The time multiplier is applied once by the engine, so only on a change.
     static bool frozen = false;
-    const bool freeze = s.freeCam && (Photo::Active() ? Photo::Frozen() : s.freeCamFreeze) && InMission();
+    const bool freeze = ((s.freeCam && (Photo::Active() ? Photo::Frozen() : s.freeCamFreeze)) || Studio::Shooting()) &&
+                        InMission();
     if (freeze != frozen)
     {
         frozen = freeze;
@@ -677,7 +679,7 @@ void Player::Frame()
 
     if (g.showOsd)
     {
-        if (s.hideHud)
+        if (s.hideHud || Studio::Shooting())
         {
             *g.showOsd = 0;
             g_hidHud = true;

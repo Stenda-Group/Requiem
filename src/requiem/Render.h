@@ -38,6 +38,10 @@ namespace Render
     // centred on its screen (a window as large as the screen then covers it exactly, without
     // the display mode change of fullscreen). Off: the window gets its frame back.
     void ApplyWindowStyle();
+    // Fullscreen asked by the game, kept in a window covering the screen (borderless setting).
+    bool HeldFullscreen();
+    // From the game window's procedure: the black bars of the fullscreen follow the window.
+    void GameWindowMessage(unsigned message);
     // Posted to the game's window after a Reset: the style is applied when the game is back
     // in its message loop (Overlay's window procedure calls ApplyWindowStyle). Done inside the
     // Reset, SetWindowPos had the game handle a resize in the middle of ChangeResolution, and

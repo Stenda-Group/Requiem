@@ -7,6 +7,7 @@
 #include "Render.h"
 #include "Screenshot.h"
 #include "Settings.h"
+#include "Studio.h"
 
 #include <windows.h>
 #include <algorithm>
@@ -114,6 +115,8 @@ void Photo::Toggle()
 
 float Photo::Zoom()
 {
+    if (Studio::Shooting())
+        return Studio::Zoom();
     return g_active ? g_zoom : 1.f;
 }
 
