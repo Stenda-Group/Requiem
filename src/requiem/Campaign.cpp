@@ -5,8 +5,10 @@
 #include "Missions.h"
 #include "Pattern.h"
 #include "Player.h"
+#include "Profiles.h"
 
 #include <MinHook.h>
+#include <intrin.h>
 #include <windows.h>
 #include <map>
 #include <algorithm>
@@ -423,7 +425,8 @@ namespace
                 }
                 return text;
             }
-        return o_Text(table, edx, base, key);
+        // The profiles' path, in English (Profiles.h): the same function, hooked once.
+        return Profiles::FilterLookup(o_Text, table, edx, base, key, _ReturnAddress());
     }
 
     bool Hook(const void* target, void* detour, void** original, const char* name)

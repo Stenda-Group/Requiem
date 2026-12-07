@@ -226,14 +226,11 @@ namespace
     // Played in English once, then in French, the game no longer sees its profiles. Requiem
     // keeps the English names, unless only the translated folder exists (a player who has
     // always played in that language keeps the profiles he has).
-    using FnLookup = const char*(__fastcall*)(void* localizer, void* edx, const char* category, const char* key);
-    FnLookup o_Lookup = nullptr;
     uint8_t** g_sys = nullptr;
     uint32_t g_engineData = 0, g_localizer = 0;
     const char* g_category = nullptr;      // "AllLevels/Interface", the literal the game passes
     const char* g_folderKey = nullptr;     // "Profiles"
     const char* g_fileKey = nullptr;       // "Profile"
-    bool g_lookupHooked = false;
     int g_english = -1;                    // -1 not decided yet, 1 English names, 0 the translation
 
     // How many profile folders under "folder" hold "file".
@@ -294,10 +291,11 @@ namespace
         }
     }
 
-    const char* __fastcall h_Lookup(void* localizer, void* edx, const char* category, const char* key)
+    const char* Lookup(Profiles::TextLookup o_Lookup, void* localizer, void* edx, const char* category,
+                       const char* key, const void* returnAddress)
     {
         const char* text = o_Lookup(localizer, edx, category, key);
-        if (category != g_category || !text || !FromPath(_ReturnAddress()))
+        if (!g_category || category != g_category || !text || !FromPath(returnAddress))
             return text;
         if (g_english < 0)
         {
@@ -327,34 +325,8 @@ namespace
         return g_english ? key : text;
     }
 
-    // The localizer exists once the menus do: hooked at the first window opened.
-    void HookLookup()
-    {
-        g_lookupHooked = true;
-        void* localizer = nullptr;
-        __try
-        {
-            localizer = *reinterpret_cast<void**>(*reinterpret_cast<uint8_t**>(*g_sys + g_engineData) + g_localizer);
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER)
-        {
-        }
-        if (!localizer)
-        {
-            Log::Write("Profiles: no localizer: the profiles' folder keeps the game's language");
-            return;
-        }
-        void* lookup = (*reinterpret_cast<void* const* const*>(localizer))[0];
-        MH_STATUS s = MH_CreateHook(lookup, reinterpret_cast<void*>(&h_Lookup), reinterpret_cast<void**>(&o_Lookup));
-        if (s == MH_OK)
-            s = MH_EnableHook(lookup);
-        Log::Write("Hook %-34s %s (%s)", "ZLocalizer::Get", s == MH_OK ? "installed" : "FAILED", MH_StatusToString(s));
-    }
-
     void __fastcall h_OpenWindow(void* gui, void* edx, const char* name, bool a, bool b)
     {
-        if (!g_lookupHooked && g_sys)
-            HookLookup();
         // A mod's button of the main menu: the mod is told, the main menu stays.
         if (MainMenu::Clicked(name))
             return;
@@ -541,4 +513,10 @@ std::string Profiles::Chosen()
 {
     std::lock_guard lock(g_lock);
     return g_chosen;
+}
+
+const char* Profiles::FilterLookup(TextLookup original, void* table, void* edx, const char* category, const char* key,
+                                   const void* returnAddress)
+{
+    return Lookup(original, table, edx, category, key, returnAddress);
 }

@@ -39,4 +39,12 @@ namespace Profiles
     // Opens a window of the menus by its name in frontend.xml, as a button would (game thread).
     // False if no window of the menus has been shown yet.
     bool OpenNamed(const char* name);
+
+    // The game's text lookup (ZLocalizer::Get, the same function as GameText's
+    // ResourceCollection::GetResourceText) is hooked once, by Campaign, which hands every call
+    // it does not answer itself to this filter: the lookups that build the profiles' path get
+    // the English folder and file names, unless only the translated folder holds profiles.
+    using TextLookup = const char*(__fastcall*)(void* table, void* edx, const char* category, const char* key);
+    const char* FilterLookup(TextLookup original, void* table, void* edx, const char* category, const char* key,
+                             const void* returnAddress);
 }
