@@ -4,6 +4,7 @@
 // Direct3D device is created. The work is done in RequiemStart, called by the
 // loader once LoadLibrary has returned (outside the Windows loader lock, where
 // installing hooks is risky).
+#include "Campaign.h"
 #include "Display.h"
 #include "Game.h"
 #include "Gamepad.h"
@@ -115,6 +116,7 @@ extern "C" __declspec(dllexport) void __cdecl RequiemStart()
     Player::Install();
     Gamepad::Install();
     Missions::Install();
+    Campaign::Install();
     Arsenal::Install();
     Profiles::Install();
     Movement::Install();

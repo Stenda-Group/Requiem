@@ -1,4 +1,5 @@
 #include "Overlay.h"
+#include "Campaign.h"
 #include "Display.h"
 #include "Game.h"
 #include "Input.h"
@@ -1227,6 +1228,10 @@ namespace
         Note("Right above the health bar: \"Silent Assassin\" while the mission would still end with it, "
              "then what cost it (witnesses, bodies found, caught on camera, people killed or hurt who were "
              "not targets), counted as the game counts them at the end.");
+        ImGui::Checkbox("Show the mission's objectives", &settings.objectivesHud);
+        Note("Top right, under the compass: each target by name and the mission's other objectives, "
+             "ticked off as the game ticks them off on its map. A mod that writes the objectives of the "
+             "mission played (a contract) shows its own instead.");
         ImGui::Checkbox("Unlock every weapon and upgrade", &settings.unlockWeapons);
         Note("In the briefing, the twenty-one weapons 47 can bring home from the missions, and every "
              "upgrade of the custom weapons and of the equipment, at no cost and whatever tier the campaign "
@@ -2262,12 +2267,22 @@ namespace
 
     void LoadingSpinner(float dt)
     {
-        g_loadingShown = std::clamp(g_loadingShown + (Profiles::Hiding() ? dt : -dt) / 0.25f, 0.f, 1.f);
+        // A mission started straight away (Campaign.h): the screen is covered, the briefing's
+        // scene and the game's loading sequence under it.
+        const bool mission = Campaign::Hiding();
+        g_loadingShown = std::clamp(g_loadingShown + (Profiles::Hiding() || mission ? dt : -dt) / 0.25f, 0.f, 1.f);
         g_loadingClock = g_loadingShown > 0.f ? g_loadingClock + dt : 0.f;
+        static bool covering = false;
+        if (mission)
+            covering = true;
+        else if (g_loadingShown <= 0.f)
+            covering = false;
         if (g_loadingShown <= 0.f)
             return;
         const float a = EaseOut(g_loadingShown);
         const ImVec2 display = ImGui::GetIO().DisplaySize;
+        if (covering)
+            ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0.f, 0.f), display, IM_COL32(0, 0, 0, int(255 * a)));
         const float r = std::max(Em() * 1.9f, display.y * 0.04f);
         const ImVec2 centre(display.x * 0.5f, display.y * 0.5f);
         const float thickness = std::max(2.f, r * 0.1f);
@@ -2515,6 +2530,11 @@ namespace
     }
 }
 
+namespace
+{
+    void ObjectivesHud(float dt);
+}
+
 void Overlay::Draw(IDirect3DDevice9* device)
 {
     if (!g_ready)
@@ -2557,7 +2577,8 @@ void Overlay::Draw(IDirect3DDevice9* device)
     const bool capture = Photo::TakeCaptureFrame();
     if (!g_open && g_openAnim <= 0.f && !settings.showFps && g_noticeTime <= 0.f && g_loadingShown <= 0.f &&
         !Profiles::Hiding() && !Photo::Active() &&
-        !(Player::InMission() && (settings.actorLabels || settings.trespassHud || settings.suspicionHud || settings.ratingHud || settings.instinctEnforcers)) &&
+        !(Player::InMission() && (settings.actorLabels || settings.trespassHud || settings.suspicionHud || settings.ratingHud ||
+                                  settings.objectivesHud || settings.instinctEnforcers)) &&
         !Mods::WantsHud())
         return;
 
@@ -2603,6 +2624,7 @@ void Overlay::Draw(IDirect3DDevice9* device)
     ActorLabels();
     Enforcers();
     StatusHud(dt);
+    ObjectivesHud(dt);
     Mods::Hud(dt);
     LoadingSpinner(dt);
     if (g_openAnim > 0.f)
@@ -2667,6 +2689,146 @@ namespace
     ImFont* ModFont(const char* text, int bold)
     {
         return bold ? g_fontBold : FontFor(text);
+    }
+
+    const char* ObjectivesTitle()
+    {
+        const std::string language = Language();
+        if (language == "fr") return "OBJECTIFS";
+        if (language == "es") return "OBJETIVOS";
+        if (language == "it") return "OBIETTIVI";
+        if (language == "ru") return "ЗАДАЧИ";
+        return "OBJECTIVES";
+    }
+
+    // Capitals in UTF-8 for the targets' names: ASCII, the accented Latin letters, Cyrillic.
+    std::string Capitals(std::string s)
+    {
+        for (size_t i = 0; i < s.size(); ++i)
+        {
+            unsigned char& a = reinterpret_cast<unsigned char&>(s[i]);
+            if (a >= 'a' && a <= 'z')
+                a = static_cast<unsigned char>(a - 'a' + 'A');
+            else if (a >= 0xC0 && i + 1 < s.size())
+            {
+                unsigned char& b = reinterpret_cast<unsigned char&>(s[i + 1]);
+                if (a == 0xC3 && b >= 0xA0 && b <= 0xBE && b != 0xB7)
+                    b = static_cast<unsigned char>(b - 0x20);
+                else if (a == 0xD0 && b >= 0xB0 && b <= 0xBF)
+                    b = static_cast<unsigned char>(b - 0x20);
+                else if (a == 0xD1 && b >= 0x80 && b <= 0x8F)
+                {
+                    a = 0xD0;
+                    b = static_cast<unsigned char>(b + 0x20);
+                }
+                else if (a == 0xD1 && b == 0x91)
+                {
+                    a = 0xD0;
+                    b = 0x81;
+                }
+                ++i;
+            }
+        }
+        return s;
+    }
+
+    // Top right, under the compass, in a mission played as the game made it: the targets by
+    // name, the other objectives by their text, each ticked off when the game ticks it off on
+    // its map. Read twice a second (the game's texts are looked up, the bits read).
+    void ObjectivesHud(float dt)
+    {
+        static float shown = 0.f, readIn = 0.f;
+        static std::vector<Campaign::ShownObjective> rows;
+        static float doneAt[6] = {};
+        const bool on = Config::Get().objectivesHud && Player::InMission() && !HudHidden() && UiScale::HudShown() &&
+                        !Photo::Active() && !Campaign::Hiding();
+        readIn -= dt;
+        if (!on)
+            readIn = 0.f;
+        else if (readIn <= 0.f)
+        {
+            readIn = 0.5f;
+            std::vector<Campaign::ShownObjective> now = Campaign::Objectives();
+            for (size_t i = 0; i < now.size() && i < 6; ++i)
+                if (now[i].done && !(i < rows.size() && rows[i].done && rows[i].text == now[i].text))
+                    doneAt[i] = rows.empty() ? 0.f : 1.f; // ticked while it was shown: a flash
+            rows = std::move(now);
+        }
+        shown = std::clamp(shown + (on && !rows.empty() ? dt : -dt) / 0.3f, 0.f, 1.f);
+        for (float& d : doneAt)
+            d = std::max(0.f, d - dt / 1.2f);
+        if (shown <= 0.f || rows.empty())
+            return;
+
+        const float alpha = EaseOut(shown);
+        const float u = UiScale::Current();
+        ImDrawList* list = ImGui::GetBackgroundDrawList();
+        const auto rgba = [&](int r, int g, int b, float a) { return IM_COL32(r, g, b, int(255.f * a * alpha)); };
+        const char* title = ObjectivesTitle();
+        const float titleSize = 15.f * u, nameSize = 17.f * u, textSize = 15.f * u;
+        const float icon = 13.f * u, pad = 12.f * u, indent = icon + 8.f * u, wrap = 340.f * u;
+
+        struct Row
+        {
+            std::string text;
+            ImFont* font;
+            float size;
+            ImVec2 box;
+        };
+        std::vector<Row> laid;
+        ImFont* titleFont = ModFont(title, 0);
+        float width = titleFont->CalcTextSizeA(titleSize, FLT_MAX, 0.f, title).x;
+        float height = pad + titleSize * 1.15f;
+        for (const Campaign::ShownObjective& o : rows)
+        {
+            Row r;
+            r.text = o.target ? Capitals(o.text) : o.text;
+            r.font = ModFont(r.text.c_str(), 0);
+            r.size = o.target ? nameSize : textSize;
+            r.box = r.font->CalcTextSizeA(r.size, FLT_MAX, wrap, r.text.c_str());
+            width = std::max(width, indent + r.box.x);
+            height += 7.f * u + r.box.y;
+            laid.push_back(std::move(r));
+        }
+        width += pad * 2.f;
+        height += pad;
+
+        const ImVec2 display = ImGui::GetIO().DisplaySize;
+        const float right = display.x - 48.f * u + (1.f - alpha) * 18.f * u, top = 76.f * u;
+        const ImVec2 min(std::floor(right - width), std::floor(top)), max(std::floor(right), std::floor(top + height));
+        const bool all = std::all_of(rows.begin(), rows.end(), [](const Campaign::ShownObjective& o) { return o.done; });
+        list->AddRectFilled(min, max, rgba(6, 6, 8, 0.75f));
+        list->AddRectFilled(ImVec2(max.x - 3.f * u, min.y), max, all ? rgba(77, 209, 115, 1.f) : rgba(199, 23, 28, 1.f));
+
+        float y = min.y + pad;
+        list->AddText(titleFont, titleSize, ImVec2(min.x + pad + u, y + u), rgba(0, 0, 0, 0.6f), title);
+        list->AddText(titleFont, titleSize, ImVec2(min.x + pad, y), all ? rgba(77, 209, 115, 1.f) : rgba(237, 84, 84, 1.f), title);
+        y += titleSize * 1.15f;
+        for (size_t i = 0; i < laid.size(); ++i)
+        {
+            const Row& r = laid[i];
+            const bool done = rows[i].done;
+            y += 7.f * u;
+            const float flash = i < 6 ? doneAt[i] : 0.f;
+            if (flash > 0.f)
+                list->AddRectFilled(ImVec2(min.x, y - 3.f * u), ImVec2(max.x - 3.f * u, y + r.box.y + 3.f * u),
+                                    rgba(77, 209, 115, 0.25f * flash));
+            const float cx = min.x + pad + icon * 0.5f, cy = y + r.size * 0.55f, radius = icon * 0.45f;
+            if (!done)
+                list->AddCircle(ImVec2(cx, cy), radius, rgba(184, 181, 178, 1.f), 0, 1.5f * u);
+            else
+            {
+                const ImU32 ink = rgba(6, 6, 8, 0.9f);
+                list->AddCircleFilled(ImVec2(cx, cy), radius, rgba(77, 209, 115, 1.f));
+                list->AddLine(ImVec2(cx - radius * 0.5f, cy), ImVec2(cx - radius * 0.1f, cy + radius * 0.4f), ink, 1.8f * u);
+                list->AddLine(ImVec2(cx - radius * 0.1f, cy + radius * 0.4f), ImVec2(cx + radius * 0.5f, cy - radius * 0.4f), ink, 1.8f * u);
+            }
+            const ImVec2 at(min.x + pad + indent, y);
+            const ImU32 ink = done ? rgba(184, 181, 178, 1.f) : rgba(247, 245, 240, 1.f);
+            list->AddText(r.font, r.size, ImVec2(at.x + u, at.y + u), rgba(0, 0, 0, 0.6f), r.text.c_str(), nullptr, wrap);
+            list->AddText(r.font, r.size, at, ink, r.text.c_str(), nullptr, wrap);
+            y += r.box.y;
+        }
     }
 
     int ApiSceneName(char* out, int size)

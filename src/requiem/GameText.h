@@ -12,6 +12,10 @@ namespace GameText
     bool Install();
     bool Available();
 
+    // The lookup function itself (ResourceCollection::GetResourceText), once the engine has
+    // made its table; nullptr before.
+    void* LookupCode();
+
     // The text of base + key, as UTF-8; false if the game has no such text. The game writes
     // some texts in UTF-8 and others in Windows-1252: both come out as UTF-8.
     bool Get(const char* base, const char* key, std::string& out);

@@ -1,4 +1,5 @@
 #include "Profiles.h"
+#include "Campaign.h"
 #include "Log.h"
 #include "MainMenu.h"
 #include "Pattern.h"
@@ -357,7 +358,8 @@ namespace
         // A mod's button of the main menu: the mod is told, the main menu stays.
         if (MainMenu::Clicked(name))
             return;
-        const char* instead = nullptr;
+        // A mission started straight away: the briefing becomes the weapon selection (Campaign.h).
+        const char* instead = Campaign::WindowInstead(name);
         {
             std::lock_guard lock(g_lock);
             // The copyright screen (LegalScreenMenu, a few seconds before the profile screen)

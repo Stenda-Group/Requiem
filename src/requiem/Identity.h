@@ -19,4 +19,8 @@ namespace Identity
     // ("Clothbundles!HMAS_ChileanGuard_03", may be empty); target: his number among the
     // mission's targets (1-6), 0 if he is not one.
     Info Of(const std::string& mission, const std::string& path, const std::string& suit, int target);
+
+    // The name the briefing gives the target of objective n of a mission ("Manuel Delgado"), in
+    // the game's language; empty if that objective is no single target's.
+    std::string TargetName(const std::string& mission, int n);
 }

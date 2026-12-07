@@ -13,6 +13,7 @@ struct Settings
     bool unlockWeapons = true;     // every weapon and upgrade, nothing written to the profile (Arsenal)
     bool trespassHud = true;       // "Trespassing" on the screen while 47's clothes do not allow where he is
     bool ratingHud = true;         // "Silent Assassin" on the screen, and what loses it, live
+    bool objectivesHud = true;     // the mission's objectives top right: the targets' names, the rest, ticked off
     bool suspicionHud = true;      // "Suspicious" / "Spotted" on the screen, from the game's suspicion meter
 
     // [Display]

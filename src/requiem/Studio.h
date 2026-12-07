@@ -19,6 +19,7 @@ namespace Studio
         Face = 0, // head and shoulders
         Body = 1, // from head to foot: his clothes
         Item = 2, // an object of the level (a weapon), seen from above at an angle
+        Scene = 3, // a view of the level, from a point towards another (RequestScene)
     };
 
     // A photo of "actor" (nullptr: 47), or for Framing::Item of an object of the level, "size"
@@ -28,6 +29,9 @@ namespace Studio
     // from the front then from either side and keeps the best.
     int Request(void* actor, Framing framing, int width, int height, const std::wstring& path, float size = 0.f,
                 float yaw = std::numeric_limits<float>::quiet_NaN());
+    // A view of the level: the camera at "eye", looking at "at" (the level's coordinates, cm),
+    // with the game's own field of view a little widened. Same ticket as Request.
+    int RequestScene(const float eye[3], const float at[3], int width, int height, const std::wstring& path);
     // 0 waiting, 1 written, -1 failed (the person gone, the mission over, the file not written).
     int State(int ticket);
 

@@ -61,6 +61,7 @@ set_target_properties(Loader PROPERTIES OUTPUT_NAME "nvCPL")
 # ---------------------------------------------------------------- Requiem.dll
 add_library(Requiem SHARED
     src/requiem/Requiem.cpp
+    src/requiem/Campaign.cpp
     src/requiem/Requiem.rc
     src/requiem/Log.cpp
     src/requiem/Settings.cpp

@@ -35,6 +35,11 @@
  *
  * Version 4 adds photos of the mission's people and weapons (ActorPhoto, ActorPhotoFrom,
  * WeaponPhoto, PhotoState).
+ *
+ * Version 5 adds the campaign: start a mission, fail it, learn how it ended, its objectives,
+ * the saves and the difficulty, what 47 brings in his suitcase and the items of the level;
+ * bodies found and hidden; and a mod's own sounds, keys and settings. A mod that sets the
+ * events of version 5 must check api->version >= 5 first.
  */
 #ifndef REQUIEM_MOD_H
 #define REQUIEM_MOD_H
@@ -48,7 +53,7 @@
 #endif
 
 /* Raised when RequiemApi gains functions (added at the end: older mods keep working). */
-#define REQUIEM_API_VERSION 4
+#define REQUIEM_API_VERSION 5
 
 /* RequiemActor.kind */
 enum RequiemActorKind
@@ -130,6 +135,37 @@ enum RequiemPhotoFraming
     REQUIEM_PHOTO_BODY = 1  /* from head to foot: the clothes */
 };
 
+/* RequiemApi.SetObjective (version 5) */
+enum RequiemObjectiveState
+{
+    REQUIEM_OBJECTIVE_GAME = -1,  /* as the level's scripts set it */
+    REQUIEM_OBJECTIVE_OPEN = 0,
+    REQUIEM_OBJECTIVE_DONE = 1,   /* ticked off */
+    REQUIEM_OBJECTIVE_HIDDEN = 2
+};
+
+/* RequiemApi.SetUpgrades (version 5): a few of the game's EUpgradeType, as bits of the mask
+   (1ull << REQUIEM_UPGRADE_SILENCER2). */
+enum RequiemUpgrade
+{
+    REQUIEM_UPGRADE_SILENCER1 = 9,
+    REQUIEM_UPGRADE_SILENCER2 = 10, /* the quieter, the Silverballer's best */
+    REQUIEM_UPGRADE_LASER_SIGHT = 11
+};
+#define REQUIEM_UPGRADES_PLAYER 0xFFFFFFFFFFFFFFFFull /* the upgrades the player fitted */
+
+/* RequiemItem.holder (version 5) */
+enum RequiemItemHolder
+{
+    REQUIEM_ITEM_LYING = 0,   /* lying somewhere in the level */
+    REQUIEM_ITEM_HITMAN = 1,  /* 47 carries it (in his hands or his inventory) */
+    REQUIEM_ITEM_ACTOR = 2    /* someone else holds it */
+};
+
+/* RequiemApi.SetSaveLimit (version 5) */
+#define REQUIEM_SAVES_GAME (-2)   /* the difficulty's own limit */
+#define REQUIEM_SAVES_FREE (-1)   /* no limit */
+
 /* A colour for the drawing and menu functions: REQUIEM_RGBA(255, 255, 255, 255) is opaque white. */
 #define REQUIEM_RGBA(r, g, b, a) ((uint32_t)(r) | ((uint32_t)(g) << 8) | ((uint32_t)(b) << 16) | ((uint32_t)(a) << 24))
 
@@ -181,6 +217,26 @@ typedef struct RequiemRating
     int silentAssassin; /* 1 if the mission ended now with Silent Assassin */
     int counts[REQUIEM_RATING_COUNTS]; /* RequiemRatingCount */
 } RequiemRating;
+
+/* A weapon of the level (version 5). */
+typedef struct RequiemItem
+{
+    void* handle;      /* the game's ZHM3ItemWeapon */
+    int type;          /* the game's EHM3ItemType */
+    int weapon;        /* RequiemWeapon */
+    int holder;        /* RequiemItemHolder */
+    void* actor;       /* REQUIEM_ITEM_ACTOR: who holds it (a handle of Actors); else NULL */
+    float pos[3];
+    char name[96];     /* the level's own: "Items!Weapons!Knife_01" */
+} RequiemItem;
+
+/* An item of 47's own, as the briefing lists them for the difficulty being played (version 5). */
+typedef struct RequiemSuitcaseItem
+{
+    int type;          /* the game's EHM3ItemType: 2 the Silverballer, 38 the fiber wire... */
+    int weapon;        /* RequiemWeapon, REQUIEM_WEAPON_UNKNOWN for equipment */
+    int inSuitcase;    /* 1 if 47 brings it */
+} RequiemSuitcaseItem;
 
 typedef struct RequiemApi
 {
@@ -335,6 +391,70 @@ typedef struct RequiemApi
        (positive: towards his left), one try at that angle. Several of them, kept apart, let the
        mod choose afterwards the one where nothing stands in front of him. */
     int (*ActorPhotoFrom)(void* handle, int framing, float yaw, int width, int height, const char* path);
+
+    /* --- Version 5: the campaign (check api->version >= 5) --- */
+
+    /* Starts a mission ("M01"…"M13") as the game's mission list does. briefing 1: its briefing
+       opens. briefing 0: straight into the mission, neither the briefing nor the weapon selection
+       shown, Requiem's loading screen in place of the game's; 47 brings the loadout (SetLoadout)
+       or the suitcase as it was. difficulty 0 Rookie … 3 Professional, -1 keeps the profile's.
+       Only from the game's menus, a profile loaded; done at the next frame. 0 if refused
+       (unknown mission, in a mission). */
+    int (*StartMission)(const char* id, int difficulty, int briefing);
+    /* Fails the mission now, with the game's own "Mission failed" screen. reason (UTF-8) is shown
+       under it: a key of the game's texts ("AllLevels/Interface/..."), or any short text.
+       Done at the next frame; 0 outside a mission. */
+    int (*FailMission)(const char* reason);
+    /* The difficulty being played: 0 Rookie … 3 Professional; -1 unknown. */
+    int (*Difficulty)(void);
+    /* The saves allowed in a mission, over the difficulty's own and Requiem's free_saves:
+       REQUIEM_SAVES_FREE, 0 (no saving), a number, or REQUIEM_SAVES_GAME to give it back.
+       Kept until called again. */
+    void (*SetSaveLimit)(int limit);
+    /* The saves made in this mission; -1 outside a mission. */
+    int (*SavesUsed)(void);
+    /* An objective of a mission, in the briefing and on the map: number 1-6 (the rows the level
+       has: ObjectiveCount), text in UTF-8 (NULL or "" keeps the game's own; 120 bytes at most),
+       state RequiemObjectiveState. Kept until changed; mission NULL gives every objective back
+       to the game. 0 for an unknown mission or number. */
+    int (*SetObjective)(const char* mission, int number, const char* text, int state);
+    /* The objectives' rows of the mission loaded (its briefing or the level); 0 in the menus. */
+    int (*ObjectiveCount)(void);
+    /* What 47 brings: the game's item types (RequiemSuitcaseItem.type) of 47's own items, and
+       of his weapons only them, in the suitcase while the briefing is shown (the player cannot
+       change it). His equipment (lock picks 1, vests 174, painkillers 265, binocular optics 266,
+       adrenaline 267, the suitcase 61) stays as the player chose it unless listed.
+       count < 0: the player chooses again. Kept until called again. */
+    void (*SetLoadout)(const int* types, int count);
+    /* 47's own items on the difficulty being played, up to max; returns how many there are
+       (0 before a profile is loaded). */
+    int (*Suitcase)(RequiemSuitcaseItem* out, int max);
+    /* The level's weapons (those lying around, those people hold, 47's), up to max; returns how
+       many there are. It walks every object of the level: not every frame. */
+    int (*Items)(RequiemItem* out, int max);
+
+    /* A sound of the mod's: a 16-bit PCM WAV (path relative to ModFolder, or absolute), volume
+       0..1, played beside the game's sounds (up to four at once). 0 if it cannot be read. */
+    int (*PlaySound)(const char* path, float volume);
+    /* 1 while that key (a Windows virtual-key code) is held, the game's window in front. */
+    int (*KeyHeld)(int vk);
+    /* reserved 1: the game no longer sees that keyboard key, and OnKeyPressed reports it to the
+       mod; 0 gives it back. 0 for a key that cannot be reserved (the mouse's buttons). */
+    int (*ReserveKey)(int vk, int reserved);
+    /* The mod's settings, kept in "settings.ini" of its ModFolder (UTF-8). GetSetting returns 0
+       when the key has no value (out is then ""). */
+    int (*GetSetting)(const char* key, char* out, int size);
+    int (*SetSetting)(const char* key, const char* value);
+    /* With the loadout (SetLoadout): that weapon of 47's (its item type, the Silverballer 2)
+       is brought with exactly these upgrades fitted, bought or not; the player's own are given
+       back once the mission is over. REQUIEM_UPGRADES_PLAYER: the player's. Kept until called
+       again. 0 for a type that is not one of 47's own weapons. */
+    int (*SetUpgrades)(int type, unsigned long long fitted);
+    /* A view of the level (version 5), taken as ActorPhoto's: the camera at "eye", looking at
+       "at" (the level's coordinates, as RequiemActor.pos: centimetres, y up), the game's field of
+       view a little widened, the whole frame. Returns a ticket for PhotoState; 0 outside a
+       mission or for a size out of 16..1024. */
+    int (*ScenePhoto)(const float eye[3], const float at[3], int width, int height, const char* path);
 } RequiemApi;
 
 typedef struct RequiemModInfo
@@ -376,6 +496,19 @@ typedef struct RequiemEvents
     void (*OnMenu)(void);
     /* One of the mod's buttons of the main menu (RequiemApi::MainMenuButton) was clicked: its number. */
     void (*OnMainMenuButton)(int button);
+
+    /* --- Version 5 (set them only if api->version >= 5) --- */
+    /* The mission ended: completed 1 (the exit reached) or 0 (failed: reason holds what the
+       failure screen shows, in UTF-8). Called before OnMissionEnd; Rating still answers. */
+    void (*OnMissionOutcome)(int completed, const char* reason);
+    /* Someone found a body (the game counts it). */
+    void (*OnBodyFound)(const RequiemActor* actor);
+    /* 47 hid a body (a crate, a dumpster...). */
+    void (*OnBodyHidden)(const RequiemActor* actor);
+    /* The game was saved; the saves made in the mission. */
+    void (*OnGameSaved)(int saves);
+    /* A key the mod reserved (ReserveKey) was pressed. */
+    void (*OnKeyPressed)(int vk);
 } RequiemEvents;
 
 /* Exported by every mod. Returns 1 to be loaded, 0 to be left out. */

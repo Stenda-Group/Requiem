@@ -133,3 +133,18 @@ bool GameText::Get(const char* base, const char* key, std::string& out)
     out = ToUtf8(text);
     return !out.empty();
 }
+
+void* GameText::LookupCode()
+{
+    void* table = Table();
+    if (!table)
+        return nullptr;
+    __try
+    {
+        return **reinterpret_cast<void***>(table);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return nullptr;
+    }
+}

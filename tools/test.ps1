@@ -2,7 +2,7 @@
 # the last key of -Keys), closes the game, prints the log and converts the screenshot to PNG.
 #
 #   powershell -File tools\test.ps1 [-Frame 300] [-Timeout 60] [-Fullscreen] [-Menu] [-Resolution 3440x1440]
-#                                   [-Keys "12:DOWN 1:SPACE 3:NUM7 1:W*2.5 3:F12"]  (W*2.5: W held 2.5 s) (SCREEN: the whole screen) [-Scene M00\M00_main.gms] [-Set "Display.ui_scale=2"] [-Output <folder>]
+#                                   [-Keys "12:DOWN 1:SPACE 3:NUM7 1:W*2.5 3:F12"]  (W*2.5: W held 2.5 s) (SCREEN: the whole screen) (~B: B to the window in front, the game not brought back first) [-Scene M00\M00_main.gms] [-Set "Display.ui_scale=2"] [-Output <folder>]
 #
 # requiem.ini and HitmanBloodMoney.ini are put back as they were before the test.
 param(
@@ -154,14 +154,19 @@ try {
         foreach ($step in ($Keys -split '\s+' | Where-Object { $_ })) {
             $wait, $name = $step -split ':'
             Start-Sleep -Milliseconds ([int]([double]$wait * 1000))
+            # "~B": the key goes to the window in front (a mod's window over the game), the game not brought back first.
+            $keepFront = $name.StartsWith('~')
+            if ($keepFront) { $name = $name.Substring(1) }
             # The game window, as Requiem logged it ("CreateDevice: … window 071B0342").
             $line = if (Test-Path $log) { Select-String -Path $log -Pattern 'CreateDevice: .*window ([0-9A-F]+)' -Encoding UTF8 | Select-Object -Last 1 }
             $window = [IntPtr]::Zero
             if ($Vanilla) { $line = $null; $window = (Get-Process HitmanBloodMoney -ErrorAction SilentlyContinue | Select-Object -First 1).MainWindowHandle; if ($window) { [Requiem.Input]::Front($window); Start-Sleep -Milliseconds 150 } }
             if ($line) {
                 $window = [IntPtr][Convert]::ToInt64($line.Matches[0].Groups[1].Value, 16)
-                [Requiem.Input]::Front($window)
-                Start-Sleep -Milliseconds 150
+                if (-not $keepFront) {
+                    [Requiem.Input]::Front($window)
+                    Start-Sleep -Milliseconds 150
+                }
             }
             if ($name -eq 'F12' -and $Vanilla) {
                 # No Requiem: the game window's client area, grabbed from the screen.

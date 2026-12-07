@@ -714,6 +714,7 @@ const SCHEMA = [
     ['Game.trespass_hud', 'toggle', 'trespass', '1'],
     ['Game.suspicion_hud', 'toggle', 'suspicion', '1'],
     ['Game.rating_hud', 'toggle', 'rating', '1'],
+    ['Game.objectives_hud', 'toggle', 'objectives', '1'],
   ]],
   ['requiem', [
     ['Overlay.key', 'key', 'menukey', '120'],

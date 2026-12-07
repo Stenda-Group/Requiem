@@ -38,6 +38,7 @@ namespace
     bool g_mouseSeen = false;
     volatile bool g_look = false;
     volatile bool g_muteMovement = false;
+    volatile bool g_reserved[256]{}; // scan codes a mod keeps from the game (SDK 5)
 
     // The keys that move 47, by scan code (where the key is: W is Z on an AZERTY keyboard).
     bool MovementKey(DWORD key)
@@ -171,10 +172,9 @@ namespace
                 for (int key = 0; key < 256; ++key)
                     if (held[key])
                         static_cast<uint8_t*>(data)[key] = 0x80;
-            if (g_muteMovement)
-                for (DWORD key = 0; key < 256; ++key)
-                    if (MovementKey(key))
-                        static_cast<uint8_t*>(data)[key] = 0;
+            for (DWORD key = 0; key < 256; ++key)
+                if ((g_muteMovement && MovementKey(key)) || g_reserved[key])
+                    static_cast<uint8_t*>(data)[key] = 0;
         }
         return result;
     }
@@ -225,12 +225,13 @@ namespace
         if (kind == Kind::Keyboard && !Taken() && items && !(flags & DIGDD_PEEK) &&
             objectSize >= sizeof(DIDEVICEOBJECTDATA_DX3))
             AddPadKeys(objectSize, items, capacity, count);
-        // No clip: a movement key's press reaches the game as a release (its release stays one).
-        if (kind == Kind::Keyboard && g_muteMovement && items)
+        // No clip: a movement key's press reaches the game as a release (its release stays one);
+        // so does a key a mod keeps.
+        if (kind == Kind::Keyboard && items)
             for (DWORD i = 0; i < *count; ++i)
             {
                 auto& item = *reinterpret_cast<DIDEVICEOBJECTDATA*>(reinterpret_cast<uint8_t*>(items) + i * objectSize);
-                if (MovementKey(item.dwOfs))
+                if ((g_muteMovement && MovementKey(item.dwOfs)) || (item.dwOfs < 256 && g_reserved[item.dwOfs]))
                     item.dwData = 0;
             }
         if ((kind != Kind::Mouse && kind != Kind::Keyboard) || !Taken())
@@ -386,6 +387,21 @@ void Input::SetPhotoCursor(bool on)
 void Input::MuteMovement(bool on)
 {
     g_muteMovement = on;
+}
+
+bool Input::Reserve(int vk, bool on)
+{
+    // The key's scan code, where DirectInput reports it (an extended key adds 0x80: the
+    // arrows, Insert, Delete, Home, End, Page Up and Down, the right Ctrl and Alt).
+    UINT scan = MapVirtualKeyW(UINT(vk), MAPVK_VK_TO_VSC_EX);
+    if (!scan)
+        return false;
+    if ((scan & 0xFF00) == 0xE000)
+        scan = (scan & 0x7F) | 0x80;
+    if (scan >= 256)
+        return false;
+    g_reserved[scan] = on;
+    return true;
 }
 
 void Input::SetLook(bool on)

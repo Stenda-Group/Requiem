@@ -33,13 +33,14 @@
 - 🔊 **3D sound** — the room echoes (EAX) and sound placement the game had on the sound cards of 2006, lost since Windows Vista, back through [DSOAL](https://github.com/kcat/dsoal) and [OpenAL Soft](https://github.com/kcat/openal-soft), with HRTF on headphones.
 - 🚫 **Trespassing and suspicion**, as in the later games — shown over the health bar: trespassing, suspicious, spotted; while trespassing, Instinct marks the guards who would stop 47.
 - 🥷 **Silent Assassin, live** — over the health bar while the rating holds, then what cost it (witnesses, bodies found, camera, people killed or hurt), counted as the game counts it at the end.
+- 🎯 **The objectives on screen** — top right, the targets by name and the mission's other objectives, ticked off as the game ticks them off on its map (can be turned off).
 - ⏩ **Straight to the main menu** — no copyright nor profile screen: the profile played last is loaded, or one is created under your Windows name (can be turned off).
 - 🔓 **Every weapon and upgrade** — the briefing offers all the weapons 47 can bring home and every upgrade, free and from the first mission; nothing of it is written to the profile (can be turned off).
 - 💾 **Save whenever you like** — no more save limit on Normal and Expert; Professional keeps its rule (can be turned off).
 - 🚀 **A launcher** — install, update, settings and mods in one window, in five languages.
 - 📸 **Photo mode** — the game stands still and the camera flies free: focal length, tilt, depth of field, filters, exposure, vignette, grain and cinema bars; a PNG without the interface.
 - 🎛️ **An in-game menu** — player options, no clip that flies where you look and free camera (the view stays inside the level, never in the white void), every mission unlocked, places remembered per mission, and a Developer tab with the engine's wireframe view.
-- 🔌 **Mods** as plain DLLs, with a [one-header SDK](sdk/RequiemMod.h): the game's events, its people and who they are, what they make of 47, how they die, photos of them and of the level's weapons, a HUD of their own, a tab in the F9 menu and a button in the game's main menu. For example [RouletteBM](https://github.com/Stenda-Group/RouletteBM), contracts drawn at random.
+- 🔌 **Mods** as plain DLLs, with a [one-header SDK](sdk/RequiemMod.h): the game's events, its people and who they are, what they make of 47, how they die, photos of them, of the level's weapons and of the level itself, a HUD of their own, a tab in the F9 menu and a button in the game's main menu; the campaign too: start a mission (straight into it, without the briefing, if the mod likes), fail it with the game's own screen, write its objectives, choose what 47 brings and with which upgrades. For example [RouletteBM](https://github.com/Stenda-Group/RouletteBM), contracts drawn at random.
 
 ## Install
 

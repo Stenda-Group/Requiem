@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace Sound
@@ -20,6 +21,9 @@ namespace Sound
 
     // A 16-bit PCM WAV embedded in Requiem.dll as RCDATA; false if absent or not that format.
     bool FromResource(int id, Clip& clip);
+    // The same from a file, or from bytes in memory.
+    bool FromFile(const std::wstring& path, Clip& clip);
+    bool FromWav(const uint8_t* data, unsigned long size, Clip& clip);
 
     // The same clip played backwards.
     Clip Reversed(const Clip& clip);

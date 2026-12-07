@@ -4,17 +4,21 @@
 #include "Mods.h"
 #include "Actors.h"
 #include "Awareness.h"
+#include "Campaign.h"
 #include "Game.h"
 #include "GameText.h"
 #include "Identity.h"
+#include "Input.h"
 #include "Instinct.h"
 #include "Log.h"
 #include "MainMenu.h"
+#include "Missions.h"
 #include "Overlay.h"
 #include "Player.h"
 #include "Rating.h"
 #include "Render.h"
 #include "Settings.h"
+#include "Sound.h"
 
 #include "../../sdk/RequiemMod.h"
 
@@ -26,6 +30,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <unordered_map>
 #include <unordered_set>
@@ -195,7 +201,10 @@ namespace
     constexpr uint32_t ACTOR_SUIT = 0x904;        // ZREF m_rHitmanAs: the suit 47 would take from him
     constexpr uint32_t ACTOR_LAST_WEAPON = 0x914; // ZHM3ItemWeapon* m_pLastDamageFromWeapon
     constexpr uint32_t ACTOR_FLAGS = 0xA3C;       // m_Flags
+    constexpr uint32_t FLAG_REPORTED = 1u << 8;   // m_bBodyReported: someone found the body
     constexpr uint32_t FLAG_ACCIDENT = 1u << 27;  // m_bAccidentKilled
+    constexpr uint32_t ACTOR_EXTRA_FLAGS = 0xB48; // m_ExtraFlags
+    constexpr uint32_t EXTRA_IN_CONTAINER = 1u << 17; // m_bInContainer: 47 hid the body
     constexpr uint32_t FLAG_BY_HITMAN = 1u << 31; // the last damage came from 47
     // Items. The type is the template's: ZHM3ItemTemplateWeapon::m_eHM3ItemType is at +0x160 in
     // this build (its getter, vtable slot 192, reads it there; ReHitman has +0x164).
@@ -379,6 +388,18 @@ namespace
         if (!std::isfinite(yaw) || std::fabs(yaw) > 3.2f)
             return 0;
         return ActorPhotoAt(handle, framing, yaw, width, height, path);
+    }
+
+    int ApiScenePhoto(const float eye[3], const float at[3], int width, int height, const char* path)
+    {
+        if (!path || !path[0])
+            return 0;
+        const int length = MultiByteToWideChar(CP_UTF8, 0, path, -1, nullptr, 0);
+        if (length <= 1)
+            return 0;
+        std::wstring wide(size_t(length - 1), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, path, -1, wide.data(), length);
+        return Studio::RequestScene(eye, at, width, height, wide);
     }
 
     int ApiPhotoState(int ticket)
@@ -736,6 +757,19 @@ namespace
         }
     }
 
+    bool GuardedOutcome(void (*fn)(int, const char*), int completed, const char* reason)
+    {
+        __try
+        {
+            fn(completed, reason);
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return false;
+        }
+    }
+
     // OnHud, OnMenu: inside ImGui's frame; a fault leaves its stack as it was, which ImGui
     // tolerates at the end of the frame (the mod is switched off at once).
     int GuardedLoad(RequiemModLoadFn load, RequiemModInfo* info, RequiemEvents* events, bool* faulted)
@@ -792,6 +826,8 @@ namespace
     std::unordered_map<void*, Mood> g_moods;
     int g_witnesses = 0, g_zone = 0, g_disguised = 0;
     bool g_aware = false; // the values above belong to this mission
+    std::unordered_map<void*, uint32_t> g_bodies; // actor -> found (1) and hidden (2), as the previous frame left it
+    int g_saves = -1;      // saves made in the mission, as the previous frame left it
     LARGE_INTEGER g_last{};
 
     template <typename Fn>
@@ -810,6 +846,320 @@ namespace
         if (size > 1)
             WideCharToMultiByte(CP_UTF8, 0, text.c_str(), -1, out.data(), size, nullptr, nullptr);
         return out;
+    }
+}
+
+namespace
+{
+    // --- RequiemApi, version 5 ---------------------------------------------------------
+
+    std::wstring Wide(const char* text)
+    {
+        if (!text)
+            return {};
+        const int size = MultiByteToWideChar(CP_UTF8, 0, text, -1, nullptr, 0);
+        std::wstring out(size_t(size > 1 ? size - 1 : 0), L'\0');
+        if (size > 1)
+            MultiByteToWideChar(CP_UTF8, 0, text, -1, out.data(), size);
+        return out;
+    }
+
+    // The rank of the mod calling (loading or in one of its events); -1 from elsewhere.
+    int CallingRank()
+    {
+        if (g_loading >= 0)
+            return g_loading;
+        if (g_calling && !g_mods.empty() && g_calling >= g_mods.data() && g_calling < g_mods.data() + g_mods.size())
+            return int(g_calling - g_mods.data());
+        return -1;
+    }
+
+    int ApiStartMission(const char* id, int difficulty, int briefing)
+    {
+        return Campaign::StartMission(id, difficulty, briefing != 0) ? 1 : 0;
+    }
+
+    int ApiFailMission(const char* reason)
+    {
+        return Campaign::FailMission(reason) ? 1 : 0;
+    }
+
+    int ApiDifficulty()
+    {
+        return Missions::Difficulty();
+    }
+
+    void ApiSetSaveLimit(int limit)
+    {
+        // Logged when it changes only: a mod may set it again each time its rules are applied.
+        static int last = REQUIEM_SAVES_GAME;
+        Missions::SetModSaveLimit(limit);
+        if (limit != last)
+            Log::Write("[%s] save limit %d", g_calling ? g_calling->entry.name.c_str() : "mod", limit);
+        last = limit;
+    }
+
+    int ApiSavesUsed()
+    {
+        return Player::InMission() ? Missions::SavesUsed() : -1;
+    }
+
+    int ApiSetObjective(const char* mission, int number, const char* text, int state)
+    {
+        return Campaign::SetObjective(mission ? mission : "", number, text ? text : "", state) ? 1 : 0;
+    }
+
+    int ApiObjectiveCount()
+    {
+        return Campaign::ObjectiveCount();
+    }
+
+    void ApiSetLoadout(const int* types, int count)
+    {
+        Campaign::SetLoadout(types, count);
+    }
+
+    int ApiSetUpgrades(int type, unsigned long long fitted)
+    {
+        return Campaign::SetUpgrades(type, fitted) ? 1 : 0;
+    }
+
+    int ApiSuitcase(RequiemSuitcaseItem* out, int max)
+    {
+        const std::vector<Campaign::SuitcaseItem> items = Campaign::Suitcase();
+        for (int i = 0; out && i < max && i < int(items.size()); ++i)
+        {
+            out[i].type = items[i].type;
+            out[i].weapon = WeaponOfType(items[i].type);
+            out[i].inSuitcase = items[i].inSuitcase ? 1 : 0;
+        }
+        return int(items.size());
+    }
+
+    // Every ZHM3ItemWeapon of the level that is somewhere: placed, or held.
+    int ApiItems(RequiemItem* out, int max)
+    {
+        static void* const* table = Pattern::Vtable(Pattern::GameImage(), "ZHM3ItemWeapon");
+        if (!table || !Player::InMission())
+            return 0;
+        void* hitman = Player::HitmanObject();
+        int count = 0;
+        unsigned empty = 0;
+        for (uint32_t ref = 1; ref < 0x40000 && empty < 0x4000; ++ref)
+        {
+            void* object = Awareness::Object(ref);
+            if (!object)
+            {
+                ++empty;
+                continue;
+            }
+            empty = 0;
+            const void* vt = nullptr;
+            uint32_t tpl = 0, owner = 0;
+            if (!Read(object, vt) || vt != table || !Read(static_cast<const uint8_t*>(object) + ITEM_TEMPLATE, tpl))
+                continue;
+            const int type = TemplateType(Awareness::Object(tpl));
+            if (type < 0)
+                continue;
+            Read(static_cast<const uint8_t*>(object) + ITEM_OWNER, owner);
+            void* holder = owner ? Awareness::Object(owner) : nullptr;
+            float mat[9], pos[3] = {};
+            const bool placed = FreeCam::RootTM(object, mat, pos) && (pos[0] != 0.f || pos[1] != 0.f || pos[2] != 0.f);
+            if (!placed && !holder)
+                continue; // a template's copy, nowhere in the level
+            if (out && count < max)
+            {
+                RequiemItem& item = out[count];
+                std::memset(&item, 0, sizeof(item));
+                item.handle = object;
+                item.type = type;
+                item.weapon = WeaponOfType(type);
+                item.holder = !holder ? REQUIEM_ITEM_LYING : holder == hitman ? REQUIEM_ITEM_HITMAN : REQUIEM_ITEM_ACTOR;
+                item.actor = item.holder == REQUIEM_ITEM_ACTOR ? holder : nullptr;
+                std::memcpy(item.pos, pos, sizeof(pos));
+                const uint8_t* base = nullptr;
+                if (Read(static_cast<const uint8_t*>(object) + BASE_GEOM, base))
+                    CopyName(base, item.name, sizeof(item.name));
+            }
+            ++count;
+        }
+        return count;
+    }
+
+    // A mod's sounds: clips read once and kept (a voice plays from them), four voices.
+    std::mutex g_soundLock;
+    std::map<std::wstring, std::unique_ptr<Sound::Clip>> g_clips;
+    std::unique_ptr<Sound::Voice> g_voices[4];
+    int g_nextVoice = 0;
+
+    std::wstring ModPath(const char* path)
+    {
+        std::wstring wide = Wide(path);
+        const bool absolute = wide.size() > 2 && (wide[1] == L':' || (wide[0] == L'\\' && wide[1] == L'\\'));
+        if (absolute || !g_calling)
+            return wide;
+        return g_calling->folder + L"\\" + wide;
+    }
+
+    int ApiPlaySound(const char* path, float volume)
+    {
+        if (!path || !path[0])
+            return 0;
+        const std::wstring file = ModPath(path);
+        std::lock_guard lock(g_soundLock);
+        auto it = g_clips.find(file);
+        if (it == g_clips.end())
+        {
+            auto clip = std::make_unique<Sound::Clip>();
+            if (!Sound::FromFile(file, *clip))
+            {
+                Log::Write("[%s] sound not read: %s", g_calling ? g_calling->entry.name.c_str() : "mod", path);
+                clip.reset();
+            }
+            it = g_clips.emplace(file, std::move(clip)).first;
+        }
+        if (!it->second)
+            return 0;
+        int chosen = -1;
+        for (int i = 0; i < 4 && chosen < 0; ++i)
+            if (!g_voices[i] || !g_voices[i]->Playing())
+                chosen = i;
+        if (chosen < 0)
+            chosen = g_nextVoice++ % 4; // all four busy: the oldest call's voice
+        if (!g_voices[chosen])
+            g_voices[chosen] = std::make_unique<Sound::Voice>();
+        g_voices[chosen]->Play(it->second.get(), 0, std::clamp(volume, 0.f, 1.f));
+        return 1;
+    }
+
+    int ApiKeyHeld(int vk)
+    {
+        return vk > 0 && vk < 256 && Input::Held(vk) ? 1 : 0;
+    }
+
+    // The keys the mods keep: (mod's rank, key), and whether each was held the previous frame.
+    struct Reserved
+    {
+        int rank = -1, vk = 0;
+        bool held = false;
+    };
+    std::vector<Reserved> g_reserved;
+
+    int ApiReserveKey(int vk, int reserved)
+    {
+        const int rank = CallingRank();
+        if (vk <= 0 || vk >= 256 || rank < 0)
+            return 0;
+        auto it = std::find_if(g_reserved.begin(), g_reserved.end(),
+                               [&](const Reserved& r) { return r.rank == rank && r.vk == vk; });
+        if (!reserved)
+        {
+            if (it != g_reserved.end())
+                g_reserved.erase(it);
+            // Still kept by another mod?
+            const bool others = std::any_of(g_reserved.begin(), g_reserved.end(), [&](const Reserved& r) { return r.vk == vk; });
+            if (!others)
+                Input::Reserve(vk, false);
+            return 1;
+        }
+        if (!Input::Reserve(vk, true))
+            return 0;
+        if (it == g_reserved.end())
+            g_reserved.push_back({rank, vk, Input::Held(vk)});
+        return 1;
+    }
+
+    std::wstring SettingsFile()
+    {
+        if (!g_calling)
+            return {};
+        CreateDirectoryW(g_calling->folder.c_str(), nullptr);
+        return g_calling->folder + L"\\settings.ini";
+    }
+
+    int ApiGetSetting(const char* key, char* out, int size)
+    {
+        if (!out || size <= 0)
+            return 0;
+        out[0] = 0;
+        const std::wstring file = SettingsFile();
+        if (!key || !key[0] || file.empty())
+            return 0;
+        wchar_t value[2048] = {};
+        const DWORD length = GetPrivateProfileStringW(L"settings", Wide(key).c_str(), L"", value, 2048, file.c_str());
+        if (!length)
+            return 0;
+        WideCharToMultiByte(CP_UTF8, 0, value, -1, out, size, nullptr, nullptr);
+        out[size - 1] = 0;
+        return 1;
+    }
+
+    int ApiSetSetting(const char* key, const char* value)
+    {
+        const std::wstring file = SettingsFile();
+        if (!key || !key[0] || file.empty())
+            return 0;
+        // The file is written in UTF-16 the first time, so that any text survives.
+        if (GetFileAttributesW(file.c_str()) == INVALID_FILE_ATTRIBUTES)
+        {
+            HANDLE h = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr);
+            if (h != INVALID_HANDLE_VALUE)
+            {
+                const wchar_t bom = 0xFEFF;
+                DWORD written = 0;
+                WriteFile(h, &bom, sizeof(bom), &written, nullptr);
+                CloseHandle(h);
+            }
+        }
+        return WritePrivateProfileStringW(L"settings", Wide(key).c_str(), value ? Wide(value).c_str() : nullptr,
+                                          file.c_str()) ? 1 : 0;
+    }
+
+    // Calls one event of one mod (the reserved keys go to the mod that keeps them).
+    void KeyEvents()
+    {
+        for (Reserved& r : g_reserved)
+        {
+            const bool held = Input::Held(r.vk);
+            const bool pressed = held && !r.held;
+            r.held = held;
+            if (!pressed || r.rank < 0 || r.rank >= int(g_mods.size()))
+                continue;
+            Mod& mod = g_mods[size_t(r.rank)];
+            if (!mod.entry.active || !mod.events.OnKeyPressed)
+                continue;
+            g_calling = &mod;
+            const bool ok = GuardedInt(mod.events.OnKeyPressed, r.vk);
+            g_calling = nullptr;
+            if (!ok)
+                SwitchOff(mod, "OnKeyPressed");
+        }
+    }
+
+    // Bodies found and hidden: a flag of the actor that rose since the previous frame.
+    void BodyEvents(const Actors::Info& info, bool first)
+    {
+        uint32_t flags = 0, extra = 0;
+        Read(static_cast<const uint8_t*>(info.actor) + ACTOR_FLAGS, flags);
+        Read(static_cast<const uint8_t*>(info.actor) + ACTOR_EXTRA_FLAGS, extra);
+        const uint32_t now = (flags & FLAG_REPORTED ? 1u : 0u) | (extra & EXTRA_IN_CONTAINER ? 2u : 0u);
+        uint32_t& before = g_bodies[info.actor];
+        const uint32_t rose = first ? 0u : now & ~before;
+        before = now;
+        if (!rose)
+            return;
+        RequiemActor actor;
+        Copy(info, actor);
+        if (rose & 1u)
+        {
+            Log::Write("Mods: body found (%s)", info.name);
+            Each(&RequiemEvents::OnBodyFound, "OnBodyFound", [&actor](auto fn) { return GuardedActor(fn, &actor); });
+        }
+        if (rose & 2u)
+        {
+            Log::Write("Mods: body hidden (%s)", info.name);
+            Each(&RequiemEvents::OnBodyHidden, "OnBodyHidden", [&actor](auto fn) { return GuardedActor(fn, &actor); });
+        }
     }
 }
 
@@ -856,6 +1206,23 @@ void Mods::Load()
     g_api.PhotoState = &ApiPhotoState;
     g_api.WeaponPhoto = &ApiWeaponPhoto;
     g_api.ActorPhotoFrom = &ApiActorPhotoFrom;
+    g_api.StartMission = &ApiStartMission;
+    g_api.FailMission = &ApiFailMission;
+    g_api.Difficulty = &ApiDifficulty;
+    g_api.SetSaveLimit = &ApiSetSaveLimit;
+    g_api.SavesUsed = &ApiSavesUsed;
+    g_api.SetObjective = &ApiSetObjective;
+    g_api.ObjectiveCount = &ApiObjectiveCount;
+    g_api.SetLoadout = &ApiSetLoadout;
+    g_api.Suitcase = &ApiSuitcase;
+    g_api.Items = &ApiItems;
+    g_api.PlaySound = &ApiPlaySound;
+    g_api.KeyHeld = &ApiKeyHeld;
+    g_api.ReserveKey = &ApiReserveKey;
+    g_api.GetSetting = &ApiGetSetting;
+    g_api.SetSetting = &ApiSetSetting;
+    g_api.SetUpgrades = &ApiSetUpgrades;
+    g_api.ScenePhoto = &ApiScenePhoto;
     Overlay::ModApi(g_api); // scene, language, drawing and menu
 
     const std::wstring folder = Game::RequiemFolder() + L"\\mods";
@@ -988,6 +1355,18 @@ void Mods::Frame()
     const float seconds = g_last.QuadPart ? float(now.QuadPart - g_last.QuadPart) / float(frequency.QuadPart) : 0.f;
     g_last = now;
 
+    KeyEvents();
+
+    // How the mission ended (the level's own MissionFailed or CompleteLevel), before its end.
+    Campaign::Outcome outcome;
+    while (Campaign::TakeOutcome(outcome))
+    {
+        const int completed = outcome.completed ? 1 : 0;
+        const char* reason = outcome.reason.c_str();
+        Each(&RequiemEvents::OnMissionOutcome, "OnMissionOutcome",
+             [completed, reason](auto fn) { return GuardedOutcome(fn, completed, reason); });
+    }
+
     // Mission start and end: 47 appears, disappears, or another 47 replaces him.
     void* hitman = Player::InMission() ? Player::HitmanObject() : nullptr;
     if (hitman != g_hitman)
@@ -1002,6 +1381,8 @@ void Mods::Frame()
         g_hitmanAlive = false;
         g_states.clear();
         g_moods.clear();
+        g_bodies.clear();
+        g_saves = -1;
         g_aware = false;
         if (hitman)
         {
@@ -1035,15 +1416,28 @@ void Mods::Frame()
 
     AwarenessEvents();
 
+    // A save: the mission's count of saves went up.
+    const int saves = Missions::SavesUsed();
+    if (saves > g_saves && g_saves >= 0)
+    {
+        Log::Write("Mods: game saved (%d in the mission)", saves);
+        Each(&RequiemEvents::OnGameSaved, "OnGameSaved", [saves](auto fn) { return GuardedInt(fn, saves); });
+    }
+    if (saves >= 0)
+        g_saves = saves;
+
     // Deaths and knock-outs: a change of state since the previous frame. The first frame of
     // a mission only records the states (the dead of the level's start are not news).
-    if (!Wants(&RequiemEvents::OnActorDied) && !Wants(&RequiemEvents::OnActorKnockedOut))
+    const bool bodies = Wants(&RequiemEvents::OnBodyFound) || Wants(&RequiemEvents::OnBodyHidden);
+    if (!Wants(&RequiemEvents::OnActorDied) && !Wants(&RequiemEvents::OnActorKnockedOut) && !bodies)
         return;
     const bool first = g_states.empty();
     std::unordered_map<void*, int> states;
     for (const Actors::Info& info : Actors::Snapshot())
     {
         states[info.actor] = info.state;
+        if (bodies)
+            BodyEvents(info, first);
         const auto before = g_states.find(info.actor);
         if (first || before == g_states.end() || before->second == info.state)
             continue;

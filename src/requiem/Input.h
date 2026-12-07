@@ -48,4 +48,8 @@ namespace Input
     // keyboard, the arrows, Shift, Space, Ctrl), so he stands still instead of running in the
     // air; Requiem reads them through Windows. Every other key still reaches the game.
     void MuteMovement(bool on);
+
+    // A keyboard key (Windows virtual-key code) the game no longer sees while a mod keeps it;
+    // Held still reads it. false for a key without a scan code (the mouse's buttons).
+    bool Reserve(int vk, bool on);
 }

@@ -3,6 +3,7 @@
 #include "Player.h"
 #include "Actors.h"
 #include "Awareness.h"
+#include "Campaign.h"
 #include "Rating.h"
 #include "Arsenal.h"
 #include "Developer.h"
@@ -187,6 +188,7 @@ namespace
             Rating::Frame();
             Arsenal::Frame();
             Developer::Frame();
+            Campaign::Frame();
             Mods::Frame();
             MainMenu::Frame();
             Display::BeforeFrame(engine);

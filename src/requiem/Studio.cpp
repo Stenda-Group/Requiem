@@ -34,6 +34,10 @@ namespace
     // An object: seen from above at an angle, from a distance after its length.
     constexpr Lens ITEM = {1.25f, 1.3f, 0.9f}; // distance: times the object's length
     constexpr float ITEM_PITCH = 0.85f;        // radians below the horizon
+    // A view of the level: the whole frame, a little wider than the game's.
+    constexpr Lens SCENE = {0.f, 0.85f, 1.f};
+    // Frames before a view is taken: the camera may have gone far, the level fills in more.
+    constexpr int SCENE_SETTLE_FRAMES = 12;
     // The head bone is the base of the skull. Aimed a little below it, the head sits near the
     // top of the portrait and the shoulders fill the rest, as on a card.
     constexpr float FACE_LIFT = 6.f;
@@ -61,6 +65,7 @@ namespace
         float yaw = 0.f;    // the side asked for (fixed)
         bool fixed = false; // one try, from "yaw"
         float best = -1.f;  // the score of the photo written (-1: none yet)
+        float eye[3]{}, at[3]{}; // Framing::Scene
     };
 
     std::mutex g_lock;
@@ -135,6 +140,16 @@ namespace
     {
         if (shot.framing == Studio::Framing::Item)
             return AimAtObject(shot);
+        if (shot.framing == Studio::Framing::Scene)
+        {
+            std::memcpy(g_pos, shot.eye, sizeof(g_pos));
+            const float to[3] = {shot.at[0] - shot.eye[0], shot.at[1] - shot.eye[1], shot.at[2] - shot.eye[2]};
+            const float flat = std::sqrt(to[0] * to[0] + to[2] * to[2]);
+            if (flat + std::fabs(to[1]) < 1.f)
+                return false;
+            Matrix(std::atan2(to[0], to[2]), std::atan2(to[1], flat), g_mat);
+            return true;
+        }
         // 47 is not one of the actors: his place is the player's (feet below the centre).
         Actors::Group g;
         float head[3];
@@ -290,7 +305,10 @@ namespace
         backBuffer->GetDesc(&desc);
         if (desc.Format != D3DFMT_X8R8G8B8 && desc.Format != D3DFMT_A8R8G8B8)
             return false;
-        const Lens& lens = shot.framing == Studio::Framing::Face ? FACE : shot.framing == Studio::Framing::Body ? BODY : ITEM;
+        const Lens& lens = shot.framing == Studio::Framing::Face   ? FACE
+                           : shot.framing == Studio::Framing::Body   ? BODY
+                           : shot.framing == Studio::Framing::Scene  ? SCENE
+                                                                      : ITEM;
         UINT h = std::min<UINT>(desc.Height, UINT(desc.Height * lens.crop));
         UINT w = UINT(float(h) * shot.width / shot.height);
         if (w > desc.Width)
@@ -427,6 +445,28 @@ int Studio::Request(void* actor, Framing framing, int width, int height, const s
     return g_nextTicket - 1;
 }
 
+int Studio::RequestScene(const float eye[3], const float at[3], int width, int height, const std::wstring& path)
+{
+    if (!Player::InMission() || !eye || !at || width < 16 || height < 16 || width > 1024 || height > 1024 || path.empty())
+        return 0;
+    for (int i = 0; i < 3; ++i)
+        if (!std::isfinite(eye[i]) || !std::isfinite(at[i]))
+            return 0;
+    std::lock_guard lock(g_lock);
+    Shot shot;
+    shot.ticket = g_nextTicket++;
+    shot.framing = Framing::Scene;
+    shot.width = width;
+    shot.height = height;
+    shot.path = path;
+    shot.fixed = true;
+    std::memcpy(shot.eye, eye, sizeof(shot.eye));
+    std::memcpy(shot.at, at, sizeof(shot.at));
+    g_states[shot.ticket] = 0;
+    g_queue.push_back(std::move(shot));
+    return g_nextTicket - 1;
+}
+
 int Studio::State(int ticket)
 {
     std::lock_guard lock(g_lock);
@@ -443,7 +483,10 @@ float Studio::Zoom()
 {
     if (!g_shooting || !g_current)
         return 1.f;
-    return g_shot.framing == Framing::Face ? FACE.zoom : g_shot.framing == Framing::Body ? BODY.zoom : ITEM.zoom;
+    return g_shot.framing == Framing::Face    ? FACE.zoom
+         : g_shot.framing == Framing::Body    ? BODY.zoom
+         : g_shot.framing == Framing::Scene   ? SCENE.zoom
+                                               : ITEM.zoom;
 }
 
 bool Studio::Pose(float mat[9], float pos[3])
@@ -505,7 +548,7 @@ void Studio::AfterScene(IDirect3DDevice9* device, IDirect3DSurface9* backBuffer)
         {
             Finish(g_shot.ticket, -1), ++g_failed;
         }
-        else if (++g_frames < SETTLE_FRAMES)
+        else if (++g_frames < (g_shot.framing == Framing::Scene ? SCENE_SETTLE_FRAMES : SETTLE_FRAMES))
         {
             g_poseValid = Aim(g_shot); // follows him while the level settles
             break;

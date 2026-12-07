@@ -61,6 +61,13 @@ namespace
     using FnSetText = void(__fastcall*)(void* group, void* edx, const char* text);
     FnSaveLimit o_SaveLimit = nullptr;
     FnCountText o_CountText = nullptr;
+    volatile int g_modLimit = Missions::GAME_LIMIT; // a mod's limit (SDK 5), over the setting
+    // ZLevelLinking::SetDifficulty(int) (__thiscall), called by ZSetDifficultyLevel::Click.
+    using FnSetDifficulty = void(__fastcall*)(void* linking, void* edx, int difficulty);
+    FnSetDifficulty g_setDifficulty = nullptr;
+    // The saves of the mission: gameData->[+A1C]->[+2028] (the save games' manager), its
+    // virtual function at +1C (as ZLimitSaves::Click reads them).
+    uint32_t g_savesHolder = 0, g_savesManager = 0, g_savesSlot = 0;
     const void* g_clickReturn = nullptr; // where GetSaveLimit returns to in the Save button's test
     constexpr uint32_t DIFFICULTY = 0x5C0C;  // in ZLevelLinking: 0 Rookie … 3 Professional
     constexpr uint32_t BLOCK_GROUP = 0x68;   // the text block's ZWINGROUP
@@ -69,8 +76,13 @@ namespace
     int __fastcall h_SaveLimit(void* linking, void* edx)
     {
         const int limit = o_SaveLimit(linking, edx);
+        if (_ReturnAddress() != g_clickReturn)
+            return limit;
+        // A mod's limit first (a contract that forbids saving must not be lifted by the setting).
+        if (const int mod = g_modLimit; mod != Missions::GAME_LIMIT)
+            return mod;
         // Professional's 0 stays: no saving at all is what that difficulty is.
-        if (Config::Get().freeSaves && limit > 0 && _ReturnAddress() == g_clickReturn)
+        if (Config::Get().freeSaves && limit > 0)
             return -1;
         return limit;
     }
@@ -132,6 +144,7 @@ bool Missions::Install()
         g_gameData = *reinterpret_cast<uint8_t** const*>(click + 19);
         g_levelLinking = *reinterpret_cast<const uint32_t*>(click + 25);
         g_tutorialDone = *reinterpret_cast<const uint32_t*>(click + 39);
+        g_setDifficulty = reinterpret_cast<FnSetDifficulty>(Pattern::RelativeTarget(click + 32));
         ok = Hook(click, reinterpret_cast<void*>(&h_DifficultyClick), reinterpret_cast<void**>(&o_DifficultyClick),
                   "ZSetDifficultyLevel::Click") && ok;
     }
@@ -149,6 +162,14 @@ bool Missions::Install()
         "6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 64 89 25 00 00 00 00 83 EC 10 A1 ?? ?? ?? ?? 57 8B F9 "
         "8D 88 ?? ?? ?? ?? 89 4C 24 04 8B 89 ?? ?? ?? ?? 85 C9 0F 84",
         "ZSaveGameCountTextBlock::SetText");
+    // ... mov eax, [gameData] / mov ecx, [eax + holder] / mov ecx, [ecx + manager] ... call [eax + slot]
+    if (saveClick && saveClick[0x32] == 0x8B && saveClick[0x33] == 0x88 && saveClick[0x38] == 0x8B &&
+        saveClick[0x39] == 0x89 && saveClick[0x68] == 0xFF && saveClick[0x69] == 0x50)
+    {
+        g_savesHolder = *reinterpret_cast<const uint32_t*>(saveClick + 0x34);
+        g_savesManager = *reinterpret_cast<const uint32_t*>(saveClick + 0x3A);
+        g_savesSlot = saveClick[0x6A];
+    }
     if (limit && saveClick && count && click)
     {
         g_clickReturn = saveClick + 0x23;
@@ -195,5 +216,65 @@ unsigned char* Missions::LevelLinking()
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
         return nullptr;
+    }
+}
+
+bool Missions::SetDifficulty(int difficulty)
+{
+    uint8_t* linking = LevelLinking();
+    if (!g_setDifficulty || !linking || difficulty < 0 || difficulty > 3)
+        return false;
+    __try
+    {
+        g_setDifficulty(linking, nullptr, difficulty);
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
+
+void Missions::SetModSaveLimit(int limit)
+{
+    g_modLimit = limit < -1 ? GAME_LIMIT : limit;
+}
+
+int Missions::SaveLimit()
+{
+    uint8_t* linking = LevelLinking();
+    if (!o_SaveLimit || !linking)
+        return GAME_LIMIT;
+    if (const int mod = g_modLimit; mod != GAME_LIMIT)
+        return mod;
+    __try
+    {
+        const int limit = o_SaveLimit(linking, nullptr);
+        return Config::Get().freeSaves && limit > 0 ? -1 : limit;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return GAME_LIMIT;
+    }
+}
+
+int Missions::SavesUsed()
+{
+    if (!g_gameData || !g_savesHolder || !g_savesManager)
+        return -1;
+    __try
+    {
+        uint8_t* game = *g_gameData;
+        uint8_t* holder = game ? *reinterpret_cast<uint8_t**>(game + g_savesHolder) : nullptr;
+        void* manager = holder ? *reinterpret_cast<void**>(holder + g_savesManager) : nullptr;
+        if (!manager)
+            return -1;
+        using FnCount = int(__fastcall*)(void* manager, void* edx);
+        const auto count = *reinterpret_cast<FnCount*>(*static_cast<uint8_t**>(manager) + g_savesSlot);
+        return count(manager, nullptr);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return -1;
     }
 }

@@ -263,6 +263,11 @@ namespace
     Mission g_mission;
 }
 
+std::string Identity::TargetName(const std::string& mission, int n)
+{
+    return BriefingName(mission, n);
+}
+
 Identity::Info Identity::Of(const std::string& mission, const std::string& path, const std::string& suit, int target)
 {
     std::lock_guard lock(g_lock);

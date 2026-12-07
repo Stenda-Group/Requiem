@@ -1,4 +1,5 @@
 #include "UiScale.h"
+#include "Campaign.h"
 #include "Log.h"
 #include "Pattern.h"
 #include "Profiles.h"
@@ -298,8 +299,9 @@ namespace
     void __fastcall h_Draw(void* self, void* edx, void* drawBuffer, void* camera, const float* matrix,
                            const float* position, uint32_t priority)
     {
-        // The profile's loading windows at start-up are not shown (Profiles.h).
-        if (Profiles::Hiding())
+        // The profile's loading windows at start-up are not shown (Profiles.h), nor the briefing's
+        // of a mission started straight away (Campaign.h).
+        if (Profiles::Hiding() || Campaign::Hiding())
             return;
         // Recompute the position every frame (the engine only does it when the element
         // moves): the scale and the anchors follow at once.

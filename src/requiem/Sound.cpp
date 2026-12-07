@@ -20,6 +20,30 @@ bool Sound::FromResource(int id, Clip& clip)
     HGLOBAL loaded = found ? LoadResource(self, found) : nullptr;
     const uint8_t* data = loaded ? static_cast<const uint8_t*>(LockResource(loaded)) : nullptr;
     const DWORD size = found ? SizeofResource(self, found) : 0;
+    return FromWav(data, size, clip);
+}
+
+bool Sound::FromFile(const std::wstring& path, Clip& clip)
+{
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return false;
+    LARGE_INTEGER size{};
+    std::vector<uint8_t> data;
+    // 64 MB at most: a mod's sounds are short.
+    if (GetFileSizeEx(file, &size) && size.QuadPart > 0 && size.QuadPart < (64ll << 20))
+    {
+        data.resize(size_t(size.QuadPart));
+        DWORD read = 0;
+        if (!ReadFile(file, data.data(), DWORD(data.size()), &read, nullptr) || read != data.size())
+            data.clear();
+    }
+    CloseHandle(file);
+    return FromWav(data.data(), DWORD(data.size()), clip);
+}
+
+bool Sound::FromWav(const uint8_t* data, unsigned long size, Clip& clip)
+{
     if (!data || size < 12 || memcmp(data, "RIFF", 4) || memcmp(data + 8, "WAVE", 4))
         return false;
     bool format = false;

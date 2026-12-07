@@ -25,4 +25,16 @@ namespace Missions
 
     // ZLevelLinking in the game data (the profile is 8 bytes in); nullptr before it exists.
     unsigned char* LevelLinking();
+
+    // The game's own ZLevelLinking::SetDifficulty (0 Rookie … 3 Professional).
+    bool SetDifficulty(int difficulty);
+
+    // A mod's save limit for the pause menu's Save button, over free_saves: -1 none, 0 no
+    // saving, n saves; GAME_LIMIT gives the button back to the difficulty and the setting.
+    constexpr int GAME_LIMIT = -2;
+    void SetModSaveLimit(int limit);
+    // The limit the Save button applies now (GAME_LIMIT if unknown), and the saves made in the
+    // mission (-1 if unknown).
+    int SaveLimit();
+    int SavesUsed();
 }
