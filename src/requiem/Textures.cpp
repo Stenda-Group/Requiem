@@ -1,6 +1,7 @@
 #include "Textures.h"
 #include "Game.h"
 #include "Log.h"
+#include "Player.h"
 #include "Settings.h"
 
 #include <windows.h>
@@ -43,6 +44,41 @@ namespace
     std::unordered_set<uint64_t> g_available; // hashes found in the replace folder
     std::unordered_set<uint64_t> g_dumped;    // hashes already in the dump folder
     Textures::Stats g_stats;
+
+    // The work done on a texture's first bind (hashing it, loading its replacement from the
+    // disk) is done on the game's thread, inside the frame. Many at once froze the game:
+    // Instinct draws some sixty actors out of view the moment it is turned on, and their
+    // textures, released after a minute unseen, were all loaded back in that one frame.
+    // Past this much work in a frame, the rest waits for the next ones, the game's own
+    // picture shown meanwhile. Not in the first seconds of a mission (nor outside one), when
+    // the whole scene is first bound behind the fade-in: there, as fast as possible.
+    constexpr double WORK_MS_PER_FRAME = 3.0;
+    constexpr DWORD UNCAPPED_AFTER_START_MS = 5000;
+    LARGE_INTEGER g_workStart{}, g_frequency{};
+    double g_workMs = 0.0; // spent this frame
+    bool g_capped = false; // the limit applies in this frame
+
+    // Whether more work may start in this frame (always, for the first of a frame).
+    bool MayWork()
+    {
+        if (!g_capped || g_workMs < WORK_MS_PER_FRAME)
+            return true;
+        ++g_stats.deferred;
+        return false;
+    }
+
+    void BeginWork()
+    {
+        QueryPerformanceCounter(&g_workStart);
+    }
+
+    void EndWork()
+    {
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        if (g_frequency.QuadPart)
+            g_workMs += double(now.QuadPart - g_workStart.QuadPart) * 1000.0 / double(g_frequency.QuadPart);
+    }
 
     // ---------------------------------------------------------------- DDS
 
@@ -321,7 +357,7 @@ namespace
             found->second.lastUsed = g_frameStart;
             return found->second.texture;
         }
-        if (g_broken.count(hash))
+        if (g_broken.count(hash) || !MayWork())
             return nullptr;
         // The room it will take, from the size of its file: the budget is checked first.
         WIN32_FILE_ATTRIBUTE_DATA info{};
@@ -348,7 +384,9 @@ namespace
         if (!device)
             return nullptr;
         double megabytes = 0.0;
+        BeginWork();
         IDirect3DTexture9* texture = Load(device, hash, megabytes);
+        EndWork();
         device->Release();
         if (!texture)
         {
@@ -464,7 +502,12 @@ IDirect3DBaseTexture9* Textures::Substitute(IDirect3DBaseTexture9* texture)
     DWORD size = sizeof(hash);
     if (FAILED(texture->GetPrivateData(GUID_SEEN, &hash, &size)))
     {
+        // Not identified yet: done on a later bind if this frame has had its share.
+        if (!MayWork())
+            return texture;
+        BeginWork();
         Examine(texture);
+        EndWork();
         size = sizeof(hash);
         if (FAILED(texture->GetPrivateData(GUID_SEEN, &hash, &size)))
             return texture;
@@ -480,6 +523,15 @@ void Textures::Frame()
 {
     std::lock_guard<std::mutex> guard(g_lock);
     g_frameStart = GetTickCount();
+    if (!g_frequency.QuadPart)
+        QueryPerformanceFrequency(&g_frequency);
+    g_workMs = 0.0;
+    static DWORD missionSince = 0;
+    if (!Player::InMission())
+        missionSince = 0;
+    else if (!missionSince)
+        missionSince = g_frameStart ? g_frameStart : 1;
+    g_capped = missionSince && g_frameStart - missionSince > UNCAPPED_AFTER_START_MS;
     // Every few seconds, the replacements nobody bound for a minute go (all of them when
     // the replacement is turned off).
     static DWORD lastSweep = 0;

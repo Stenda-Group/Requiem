@@ -30,4 +30,9 @@ namespace MainMenu
 
     // Called by the Flip hook.
     void Frame();
+
+    // Buttons of the pause menu (menu\ingame.xml, read as each mission loads) left out of it,
+    // from the next mission loaded: a mod's rules forbid them. 0 gives them back.
+    enum PauseButton : int { PAUSE_RESTART = 1, PAUSE_LOAD = 2, PAUSE_SAVE = 4 };
+    void HidePauseButtons(int hidden);
 }

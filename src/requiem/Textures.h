@@ -34,6 +34,7 @@ namespace Textures
         unsigned evicted = 0;    // released early to make room within the budget
         unsigned available = 0;  // files in the replace folder
         unsigned overBudget = 0; // binds that kept the game's picture for want of room
+        unsigned deferred = 0;   // first binds put off to a later frame (too much work in one)
         double replacedMegabytes = 0.0;
     };
     Stats GetStats();

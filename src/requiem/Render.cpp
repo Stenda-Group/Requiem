@@ -3,6 +3,7 @@
 #include "Player.h"
 #include "Actors.h"
 #include "Awareness.h"
+#include "Escort.h"
 #include "Campaign.h"
 #include "Rating.h"
 #include "Arsenal.h"
@@ -185,6 +186,7 @@ namespace
             FreeCam::Frame();
             Actors::Frame();
             Awareness::Frame();
+            Escort::Frame();
             Rating::Frame();
             Arsenal::Frame();
             Developer::Frame();

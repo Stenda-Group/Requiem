@@ -95,4 +95,36 @@ namespace Actors
 
     enum class Action { Kill, KnockOut, BringToPlayer, GoTo, Heal };
     void Request(void* actor, Action action);
+
+    // Whether the actor is still one of the mission's (his destructor has not run).
+    bool IsLive(void* actor);
+
+    // Moving and calming an actor, as the mission scripts do (their Zactor__Movetoposq,
+    // Zactor__Stoppath, Zhm3Actor__Settension): on the game's thread only, the actor live.
+    // The functions are read out of the scripts' own wrappers in this build.
+    bool CanWalk();
+    // He walks (or runs) to "feet" by the pathfinder, as far as it takes him. The engine's
+    // answer: 2 when a path is under way.
+    int WalkTo(void* actor, const float feet[3], bool run);
+    void StopWalking(void* actor);
+    // The tension levels of ZHM3Actor::SetTensionLevel: 2 strange (30), 3 suspicious (60),
+    // 4 alerted (100). It also widens his vision past 30, as the game does.
+    void SetTensionLevel(void* actor, int level);
+    // His tension written as it is (0..100), and whether it is left to fall back by itself.
+    void HoldTension(void* actor, float tension);
+    void ReleaseTension(void* actor);
+
+    // He says one of the lines of his kind (eAudioType), as Zhm3Actor__Playactorspeech: the
+    // guards' warnings to a trespasser are 37 (first), 36, then 35 (last). False if he cannot.
+    enum Speech : int { Trespass3 = 35, Trespass2 = 36, Trespass1 = 37 };
+    bool Speak(void* actor, int type);
+
+    // His script held or let go, as Zactor__Setscriptpaused: held, a guard stops his rounds and
+    // goes only where he is sent (WalkTo). False if it cannot be done.
+    bool PauseScript(void* actor, bool paused);
+
+    // He plays one of the level's animations by its name ("/AI/Deny_Access_01"), as the scripts
+    // do: on his upper body if it is made for it, whole otherwise. Its length in seconds, 0 if
+    // he cannot.
+    float Gesture(void* actor, const char* name);
 }

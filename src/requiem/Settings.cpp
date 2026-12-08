@@ -86,6 +86,8 @@ void Config::Load(const std::wstring& folder)
     s.autoProfile = ReadInt(L"Game", L"auto_profile", s.autoProfile) != 0;
     s.freeSaves = ReadInt(L"Game", L"free_saves", s.freeSaves) != 0;
     s.trespassHud = ReadInt(L"Game", L"trespass_hud", s.trespassHud) != 0;
+    s.escort = ReadInt(L"Game", L"escort", s.escort) != 0;
+    s.escortTest = ReadInt(L"Test", L"escort", s.escortTest);
     s.suspicionHud = ReadInt(L"Game", L"suspicion_hud", s.suspicionHud) != 0;
     s.uiSounds = ReadInt(L"Game", L"ui_sounds", s.uiSounds) != 0;
     s.uiVolume = std::clamp(ReadFloat(L"Game", L"ui_volume", s.uiVolume), 0.f, 1.f);
@@ -198,6 +200,7 @@ void Config::Save()
     WriteValue(L"Game", L"auto_profile", s.autoProfile ? L"1" : L"0");
     WriteValue(L"Game", L"free_saves", s.freeSaves ? L"1" : L"0");
     WriteValue(L"Game", L"trespass_hud", s.trespassHud ? L"1" : L"0");
+    WriteValue(L"Game", L"escort", s.escort ? L"1" : L"0");
     WriteValue(L"Game", L"suspicion_hud", s.suspicionHud ? L"1" : L"0");
     WriteValue(L"Game", L"ui_sounds", s.uiSounds ? L"1" : L"0");
     wchar_t uiVolume[16];

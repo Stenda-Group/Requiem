@@ -370,3 +370,73 @@ void* Awareness::Object(uint32_t ref)
 {
     return RefToPtr(ref);
 }
+
+namespace
+{
+    constexpr uint32_t ZONE_REVALIDATE = 1;   // the byte after m_bZoneClear: judge the zone again
+    constexpr uint32_t VT_ZONE_ALLOWED = 0x250; // ZHM3HmAs::IsZoneAllowed(int zone), read in UpdateClearance
+    bool g_imposed = false;
+    uint32_t g_imposedWas = 0;
+
+    bool CallZoneAllowed(void* suit, int zone, bool& allowed)
+    {
+        using FnAllowed = bool(__thiscall*)(void* self, int zone);
+        __try
+        {
+            allowed = (*reinterpret_cast<FnAllowed**>(suit))[VT_ZONE_ALLOWED / 4](suit, zone);
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return false;
+        }
+    }
+}
+
+int Awareness::RoomZone()
+{
+    auto* hitman = static_cast<uint8_t*>(Player::InMission() ? Player::HitmanObject() : nullptr);
+    uint32_t room = 0;
+    return hitman && g_zones && Read(hitman + g_roomZone, room) ? int(room) : 0;
+}
+
+bool Awareness::ZoneAllowed(int zone)
+{
+    if (zone <= 1)
+        return true;
+    auto* hitman = static_cast<uint8_t*>(Player::InMission() ? Player::HitmanObject() : nullptr);
+    uint32_t suit = 0;
+    if (!hitman || !g_zones || !Read(hitman + g_suit, suit) || !suit)
+        return false;
+    bool allowed = false;
+    return CallZoneAllowed(reinterpret_cast<void*>(uintptr_t(suit)), zone, allowed) && allowed;
+}
+
+void Awareness::ImposeZone(int zone)
+{
+    auto* hitman = static_cast<uint8_t*>(Player::InMission() ? Player::HitmanObject() : nullptr);
+    if (!hitman || !g_zones)
+        return;
+    if (!g_imposed)
+    {
+        Read(hitman + g_customZone, g_imposedWas);
+        g_imposed = true;
+    }
+    uint32_t now = 0;
+    if (Read(hitman + g_customZone, now) && now == uint32_t(zone))
+        return;
+    *reinterpret_cast<uint32_t*>(hitman + g_customZone) = uint32_t(zone);
+    hitman[g_clear + ZONE_REVALIDATE] = 1;
+}
+
+void Awareness::LiftZone()
+{
+    if (!g_imposed)
+        return;
+    g_imposed = false;
+    auto* hitman = static_cast<uint8_t*>(Player::InMission() ? Player::HitmanObject() : nullptr);
+    if (!hitman || !g_zones)
+        return;
+    *reinterpret_cast<uint32_t*>(hitman + g_customZone) = g_imposedWas;
+    hitman[g_clear + ZONE_REVALIDATE] = 1;
+}

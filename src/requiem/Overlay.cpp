@@ -15,6 +15,7 @@
 #include "Actors.h"
 #include "Arsenal.h"
 #include "Awareness.h"
+#include "Escort.h"
 #include "Rating.h"
 #include "Developer.h"
 #include "Fxaa.h"
@@ -1222,6 +1223,11 @@ namespace
         Note("As in the later games: \"Trespassing\" above the health bar while 47's clothes do not "
              "allow where he stands, \"Hostile area\" where guards shoot on sight. In the language chosen "
              "in Requiem's launcher.");
+        ImGui::Checkbox("Guards walk 47 out", &settings.escort);
+        Note("As in the later games: a guard who catches 47 trespassing comes to him, an exit sign over his "
+             "head, and walks him back to where he was allowed. Follow him and nothing more happens; stay "
+             "behind or walk away and he turns hostile at once. Not in hostile areas, where guards shoot on "
+             "sight.");
         ImGui::Checkbox("Show when 47 is suspected", &settings.suspicionHud);
         Note("Above it, from the game's own suspicion meter: \"Suspicious\" once it turns yellow, "
              "\"Spotted\" in red when it is full.");
@@ -1911,6 +1917,16 @@ namespace
         return hostile ? "HOSTILE AREA" : "TRESPASSING";
     }
 
+    const char* EscortText()
+    {
+        const std::string language = Language();
+        if (language == "fr") return "SUIVEZ LE GARDE";
+        if (language == "es") return "SIGA AL GUARDIA";
+        if (language == "it") return "SEGUI LA GUARDIA";
+        if (language == "ru") return "ИДИТЕ ЗА ОХРАННИКОМ";
+        return "FOLLOW THE GUARD";
+    }
+
     // The rating's name, then a short name for what costs it (Rating::Reason's order).
     const char* SilentText()
     {
@@ -2063,7 +2079,7 @@ namespace
         return detected ? "SPOTTED" : "SUSPICIOUS";
     }
 
-    enum class Sign { NoEntry, Eye, EyeOpen, Badge, BadgeLost };
+    enum class Sign { NoEntry, Eye, EyeOpen, Badge, BadgeLost, Exit };
 
     // One line of the status HUD: what it says, its colour, its sign, its fade.
     struct StatusLine
@@ -2076,8 +2092,48 @@ namespace
         bool beat = false;  // its edge pulses (hostile area, spotted)
     };
 
+    // A stroke with round ends, through "count" points.
+    void RoundStroke(ImDrawList* list, const ImVec2* points, int count, ImU32 colour, float thick)
+    {
+        list->AddPolyline(points, count, colour, ImDrawFlags_None, thick);
+        for (int i = 0; i < count; ++i)
+            list->AddCircleFilled(points[i], thick * 0.5f, colour, 12);
+    }
+
+    // The way out: a doorway open on the right, as a bracket with rounded corners, and an arrow
+    // leaving through it. "slide" (0..1) pushes the arrow out, for the sign that walks 47 out.
+    void DrawExitShape(ImDrawList* list, ImVec2 c, float icon, float thick, ImU32 colour, float slide)
+    {
+        const float s = icon * 0.5f;
+        const float left = c.x - s * 0.80f, open = c.x - s * 0.05f, top = c.y - s * 0.78f, bottom = c.y + s * 0.78f;
+        const float r = s * 0.22f;
+        list->PathLineTo(ImVec2(open, top));
+        list->PathArcTo(ImVec2(left + r, top + r), r, IM_PI * 1.5f, IM_PI, 8);
+        list->PathArcTo(ImVec2(left + r, bottom - r), r, IM_PI, IM_PI * 0.5f, 8);
+        list->PathLineTo(ImVec2(open, bottom));
+        list->PathStroke(colour, ImDrawFlags_None, thick);
+        list->AddCircleFilled(ImVec2(open, top), thick * 0.5f, colour, 12);
+        list->AddCircleFilled(ImVec2(open, bottom), thick * 0.5f, colour, 12);
+        const float shift = slide * s * 0.22f;
+        const float tail = c.x - s * 0.38f + shift, tip = c.x + s * 0.86f + shift, wing = s * 0.42f;
+        const ImVec2 shaft[2] = {ImVec2(tail, c.y), ImVec2(tip - thick * 0.3f, c.y)};
+        RoundStroke(list, shaft, 2, colour, thick);
+        const ImVec2 head[3] = {ImVec2(tip - wing, c.y - wing), ImVec2(tip, c.y), ImVec2(tip - wing, c.y + wing)};
+        RoundStroke(list, head, 3, colour, thick);
+    }
+
+    void DrawExit(ImDrawList* list, ImVec2 c, float icon, float thick, ImU32 colour, float slide = 0.f)
+    {
+        DrawExitShape(list, c, icon, thick, colour, slide);
+    }
+
     void DrawSign(ImDrawList* list, Sign sign, ImVec2 centre, float icon, float u, ImU32 colour, ImU32 dark)
     {
+        if (sign == Sign::Exit)
+        {
+            DrawExit(list, centre, icon, 2.2f * u, colour);
+            return;
+        }
         if (sign == Sign::NoEntry)
         {
             list->AddCircle(centre, icon * 0.5f - u, colour, 32, 2.2f * u);
@@ -2207,8 +2263,20 @@ namespace
         const bool hidden = HudHidden() || !UiScale::HudShown();
         StatusCues(h, hidden);
 
-        const bool trespassing = s.trespassHud && !hidden && h.trespass != Awareness::Zone::None;
-        if (trespassing)
+        // Walked out by a guard (Escort): his zone is made public meanwhile, so the line says
+        // that instead of "Trespassing", in green, beating as he lags behind.
+        const Escort::View escort = Escort::Current();
+        const bool escorted = s.trespassHud && !hidden && escort.active;
+        bool trespassing = s.trespassHud && !hidden && h.trespass != Awareness::Zone::None;
+        if (escorted)
+        {
+            trespassing = true;
+            trespass.text = EscortText();
+            trespass.tint = escort.lagging > 0.f ? ImVec4(1.f, 0.56f, 0.16f, 1.f) : ImVec4(0.30f, 0.82f, 0.45f, 1.f);
+            trespass.sign = Sign::Exit;
+            trespass.beat = escort.lagging > 0.f;
+        }
+        else if (trespassing)
         {
             const bool hostile = h.trespass == Awareness::Zone::Hostile;
             trespass.text = TrespassText(hostile);
@@ -2267,6 +2335,54 @@ namespace
     // disguise (Awareness: an awake actor dressed like him), through the walls too.
     // Above the head bone (the base of the skull): 26 cm sat on caps and hair (Julien: higher).
     constexpr float HEAD_DOT_LIFT = 42.f;
+
+    // Over the head of the guard who walks 47 out (Escort), through the walls too: a white exit
+    // sign, as the later games put one over their escorts, its arrow going out through the door
+    // and back. When 47 lags behind, it beats faster and faster. Out of the screen, it waits at
+    // its edge, on the guard's side.
+    void EscortSign(float dt)
+    {
+        static float clock = 0.f;
+        const Escort::View v = Escort::Current();
+        if (!v.active || !v.hasHead || HudHidden() || !UiScale::HudShown())
+        {
+            clock = 0.f;
+            return;
+        }
+        clock += dt;
+        float cm[9], cp[3], sx = 0.f, sy = 0.f;
+        if (!FreeCam::View(cm, cp) || !Display::Projection(sx, sy))
+            return;
+        // Just over his hat: the point of the Instinct dots, the sign standing on it.
+        const float d[3] = {v.head[0] - cp[0], v.head[1] + HEAD_DOT_LIFT - cp[1], v.head[2] - cp[2]};
+        float z = d[0] * cm[0] + d[1] * cm[1] + d[2] * cm[2];
+        const bool behind = z < 30.f;
+        z = std::max(std::fabs(z), 30.f);
+        float x = (d[0] * cm[6] + d[1] * cm[7] + d[2] * cm[8]) / z * sx;
+        float y = (d[0] * cm[3] + d[1] * cm[4] + d[2] * cm[5]) / z * sy;
+        if (behind)
+        {
+            // Behind the camera: on the side he is, low on the screen.
+            x = x > 0.f ? -0.95f : 0.95f;
+            y = -0.80f;
+        }
+        const ImVec2 screen = ImGui::GetIO().DisplaySize;
+        const float urgent = std::clamp(v.lagging * 1.6f, 0.f, 1.f);
+        const float beat = urgent > 0.f ? 0.5f + 0.5f * std::sin(clock * (7.f + 9.f * urgent)) : 0.f;
+        const float base = Em() * 2.2f;
+        const float icon = base * (1.f + 0.14f * beat * urgent);
+        const float bob = base * 0.06f * std::sin(clock * 2.4f);
+        const ImVec2 at(std::floor(screen.x * 0.5f * (1.f + std::clamp(x, -0.94f, 0.94f))),
+                        std::floor(screen.y * 0.5f * (1.f - std::clamp(y, -0.86f, 0.90f)) - base * 0.5f + bob));
+        // The arrow goes out, holds, comes back: eased, never a jump.
+        const float phase = std::fmod(clock * 0.8f, 1.f);
+        const float slide = 0.5f - 0.5f * std::cos(phase * 2.f * IM_PI);
+        const float thick = std::max(2.f, icon * 0.115f);
+        ImDrawList* list = ImGui::GetBackgroundDrawList();
+        // A dark rim of the same shape, so the white reads on light walls and in the sun.
+        DrawExitShape(list, at, icon, thick + std::max(2.5f, icon * 0.09f), IM_COL32(0, 0, 0, 120), slide);
+        DrawExitShape(list, at, icon, thick, IM_COL32(255, 255, 255, 255), slide);
+    }
 
     void Enforcers()
     {
@@ -2617,7 +2733,7 @@ void Overlay::Draw(IDirect3DDevice9* device)
     const bool capture = Photo::TakeCaptureFrame();
     if (!g_open && g_openAnim <= 0.f && !settings.showFps && g_noticeTime <= 0.f && g_loadingShown <= 0.f &&
         !Profiles::Hiding() && !Photo::Active() &&
-        !(Player::InMission() && (settings.actorLabels || settings.trespassHud || settings.suspicionHud || settings.ratingHud ||
+        !(Player::InMission() && (settings.actorLabels || settings.trespassHud || settings.escort || settings.suspicionHud || settings.ratingHud ||
                                   settings.objectivesHud || settings.instinctEnforcers || settings.uiSounds)) &&
         !Mods::WantsHud())
         return;
@@ -2663,6 +2779,7 @@ void Overlay::Draw(IDirect3DDevice9* device)
     NoteIdentities(dt);
     ActorLabels();
     Enforcers();
+    EscortSign(dt);
     StatusHud(dt);
     ObjectivesHud(dt);
     Mods::Hud(dt);

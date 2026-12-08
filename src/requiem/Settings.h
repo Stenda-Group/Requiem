@@ -12,6 +12,9 @@ struct Settings
     bool freeSaves = true;         // saving in a mission as often as wanted, whatever the difficulty
     bool unlockWeapons = true;     // every weapon and upgrade, nothing written to the profile (Arsenal)
     bool trespassHud = true;       // "Trespassing" on the screen while 47's clothes do not allow where he is
+    bool escort = true;            // a guard who catches 47 trespassing walks him out instead of shooting (Escort)
+    int escortTest = 0;            // [Test] escort: 47 sent into a guardhouse at the start of a mission (2: he then
+                                   // follows the guard by himself); never saved
     bool ratingHud = true;         // "Silent Assassin" on the screen, and what loses it, live
     bool objectivesHud = true;     // the mission's objectives top right: the targets' names, the rest, ticked off
     bool suspicionHud = true;      // "Suspicious" / "Spotted" on the screen, from the game's suspicion meter

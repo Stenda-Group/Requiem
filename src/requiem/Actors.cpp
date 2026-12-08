@@ -274,6 +274,206 @@ namespace
         return false;
     }
 
+    // Walking and tension, read out of the script interface's wrappers (Zactor__Movetoposq,
+    // Zactor__Stoppath, Zhm3Actor__Settension):
+    //   MoveToPosition(const ZVector3* pos, const ZVector3* dir) -> 2 while a path is on its way
+    //   SetMoveSpeedMultiplier(float)
+    //   RemovePath(uint8_t, PATH_CANCEL_REASONS, bool), called by the script as (2, 3, false)
+    //   ZActor::SyncMoveSet(int8_t set, int8_t state, bool force), not virtual: state 1 walks, 2 runs
+    //   ZHM3Actor::SetTensionLevel(int level), not virtual
+    uint32_t g_vtMoveTo = 0, g_vtSpeed = 0, g_vtRemovePath = 0;
+    using FnMoveTo = int(__thiscall*)(void* self, const float* pos, const float* dir);
+    using FnSpeed = void(__thiscall*)(void* self, float multiplier);
+    using FnRemovePath = void(__thiscall*)(void* self, uint32_t which, uint32_t reason, uint32_t flag);
+    using FnSyncMoveSet = void(__thiscall*)(void* self, int8_t set, int8_t state, bool force);
+    using FnSetTensionLevel = void(__thiscall*)(void* self, int level);
+    // ZHM3Actor's speech by its kind (eAudioType): the definition's sound, played from him.
+    using FnSpeak = uint32_t(__thiscall*)(void* self, int type, int event, float a, float b, float c);
+    FnSpeak g_speak = nullptr;
+    // Zactor__Setscriptpaused: bit 0 of this byte holds the actor's script (his rounds, his post).
+    uint32_t g_scriptPaused = 0;
+    // Animations by name, as the scripts play them (Zlink__Getanim, Zlink__Playanimsegment,
+    // Zhm3Actor__Playscriptubanim).
+    using FnFindAnim = int(__thiscall*)(void* self, uint16_t* id, const char* name);
+    using FnAnimOf = void*(__thiscall*)(void* self, int id);
+    using FnPlayAnim = int(__thiscall*)(void* self, void* anim, int segment, float start, float end, float blend);
+    using FnPlayUpper = int(__thiscall*)(void* self, void* anim, float speed, bool force);
+    FnFindAnim g_findAnim = nullptr;
+    FnAnimOf g_animOf = nullptr;
+    FnPlayAnim g_playAnim = nullptr;
+    FnPlayUpper g_playUpper = nullptr;
+    constexpr size_t ANIM_FRAMES = 0x4;   // int16: frames + 1 (Zlink__Getnumberofframes)
+    constexpr size_t ANIM_FLAGS = 0x34;   // 0x10: an upper-body animation
+    constexpr size_t UB_FLAGS = 0x8DA;    // 0x20: the script's upper-body animation loops
+    constexpr size_t MUTED = 0xB4A; // bit 2: the actor says nothing (Zhm3Actor__Playactorspeech)
+    FnSyncMoveSet g_syncMoveSet = nullptr;
+    FnSetTensionLevel g_setTensionLevel = nullptr;
+    constexpr uint32_t TENSION = 0x92C;          // ZHM3Actor::m_fTension (0..100)
+    constexpr uint32_t DECAY_TENSION = 0x930;    // ZHM3Actor::m_bDecayTension
+
+    bool CallWalk(void* actor, const float* feet, bool run, int& result)
+    {
+        __try
+        {
+            result = Virtual<FnMoveTo>(actor, g_vtMoveTo)(actor, feet, nullptr);
+            if (result == 2)
+            {
+                Virtual<FnSpeed>(actor, g_vtSpeed)(actor, 1.f);
+                g_syncMoveSet(actor, 0, run ? 2 : 1, false);
+            }
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return false;
+        }
+    }
+
+    bool CallStop(void* actor)
+    {
+        __try
+        {
+            Virtual<FnRemovePath>(actor, g_vtRemovePath)(actor, 2, 3, 0);
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return false;
+        }
+    }
+
+    bool CallTensionLevel(void* actor, int level)
+    {
+        __try
+        {
+            g_setTensionLevel(actor, level);
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return false;
+        }
+    }
+
+    bool CallSpeak(void* actor, int type, float range)
+    {
+        __try
+        {
+            if (static_cast<const uint8_t*>(actor)[MUTED] & 2)
+                return false;
+            g_speak(actor, type, 0, 0.f, 0.f, range);
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return false;
+        }
+    }
+
+    bool CallGesture(void* actor, const char* name, int& frames, bool& upper)
+    {
+        __try
+        {
+            uint16_t id = 0xFFFF;
+            if (g_findAnim(actor, &id, name) <= 0 || id == 0xFFFF)
+                return false;
+            void* anim = g_animOf(actor, id);
+            if (!anim)
+                return false;
+            const auto* a = static_cast<const uint8_t*>(anim);
+            frames = *reinterpret_cast<const int16_t*>(a + ANIM_FRAMES) - 1;
+            upper = (a[ANIM_FLAGS] & 0x10) != 0;
+            if (upper)
+            {
+                // As Zhm3Actor__Playscriptubanim: once, not looped.
+                g_playUpper(actor, anim, 1.f, true);
+                static_cast<uint8_t*>(actor)[UB_FLAGS] &= ~0x20;
+            }
+            else
+                g_playAnim(actor, anim, 4, 0.f, -1.f, 1.f); // as the engine plays a whole animation
+            return true;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return false;
+        }
+    }
+
+    void InstallWalking(const Pattern::Region& image)
+    {
+        const uint8_t* find = Pattern::Find(image, "8B 44 24 10 50 8D 4C 24 08 51 8B CE 66 C7 44 24 0C FF FF E8",
+                                            "Zlink__Getanim");
+        const uint8_t* upper = Pattern::Find(image,
+            "8B 44 24 0C 50 8B CE E8 ?? ?? ?? ?? 85 C0 74 20 8A 4C 24 10 84 C9 0F 95 C1 51 68 00 00 80 3F 50 8B CE E8 ?? ?? ?? ?? 80 A6 DA 08 00 00 DF",
+            "Zhm3Actor__Playscriptubanim");
+        const uint8_t* whole = Pattern::Find(image,
+            "50 8B CE E8 ?? ?? ?? ?? 8B 4C 24 1C 8B 54 24 18 51 8B 4C 24 18 52 8B 54 24 18 51 52 50 8B CE E8",
+            "Zlink__Playanimsegment");
+        if (find && upper && whole)
+        {
+            g_findAnim = reinterpret_cast<FnFindAnim>(const_cast<uint8_t*>(Pattern::RelativeTarget(find + 19)));
+            g_animOf = reinterpret_cast<FnAnimOf>(const_cast<uint8_t*>(Pattern::RelativeTarget(upper + 7)));
+            g_playUpper = reinterpret_cast<FnPlayUpper>(const_cast<uint8_t*>(Pattern::RelativeTarget(upper + 34)));
+            g_playAnim = reinterpret_cast<FnPlayAnim>(const_cast<uint8_t*>(Pattern::RelativeTarget(whole + 31)));
+        }
+        Log::Write("Actors: animations %p %p %p %p", reinterpret_cast<void*>(g_findAnim), reinterpret_cast<void*>(g_animOf),
+                   reinterpret_cast<void*>(g_playUpper), reinterpret_cast<void*>(g_playAnim));
+        // Zhm3Actor__Playactorspeech, its end: the speech with the values of its kind.
+        const uint8_t* speak = Pattern::Find(image, "8B 44 24 0C 8B 4C 24 10 8B 54 24 14 50 51 52 6A 00 55 8B CE E8",
+                                             "Zhm3Actor__Playactorspeech");
+        if (speak)
+            g_speak = reinterpret_cast<FnSpeak>(const_cast<uint8_t*>(Pattern::RelativeTarget(speak + 20)));
+        Log::Write("Actors: speech %p", reinterpret_cast<void*>(g_speak));
+        // Zactor__Setscriptpaused: mov dl,[esp+0Ch]; mov cl,[esi+8DCh]; test dl,dl; setne al. The
+        // offset is part of the motif: three other wrappers set a flag the same way elsewhere.
+        if (const uint8_t* paused = Pattern::Find(image, "8A 54 24 0C 8A 8E DC 08 00 00 84 D2 0F 95 C0 32 C1 24 01",
+                                                  "Zactor__Setscriptpaused"))
+        {
+            std::memcpy(&g_scriptPaused, paused + 6, 4);
+            if (g_scriptPaused < 0x400 || g_scriptPaused > 0x2000)
+                g_scriptPaused = 0;
+        }
+        Log::Write("Actors: script pause +%X", g_scriptPaused);
+        // Zactor__Movetoposq: MoveToPosition(&pos, 0); if 2: SetMoveSpeedMultiplier, SyncMoveSet.
+        const uint8_t* move = Pattern::Find(image, "8B 06 53 6A 00 8D 4C 24 14 51 8B CE FF 90 ?? ?? ?? ?? 8B D8 83 FB 02 75",
+                                            "Zactor__Movetoposq");
+        // Zactor__Stoppath: RemovePath(2, 3, false).
+        const uint8_t* stop = Pattern::Find(image, "8B 06 6A 00 6A 03 6A 02 8B CE FF 90 ?? ?? ?? ?? 5E C3",
+                                            "Zactor__Stoppath");
+        // Zhm3Actor__Settension: SetTensionLevel(level), then the HUD's meter.
+        const uint8_t* tension = Pattern::Find(image,
+            "57 8B 7C 24 10 57 8B CE E8 ?? ?? ?? ?? A1 ?? ?? ?? ?? 8B 88 4C 0A 00 00 85 C9 74 06 57 E8",
+            "Zhm3Actor__Settension");
+        if (!move || !stop || !tension)
+            return;
+        std::memcpy(&g_vtMoveTo, move + 14, 4);
+        std::memcpy(&g_vtRemovePath, stop + 12, 4);
+        // Further in Movetoposq: mov edx,[esi]; push eax; mov ecx,esi; call [edx+speed] … call SyncMoveSet.
+        const uint8_t* p = move + 24;
+        const uint8_t* end = move + 120;
+        for (; p < end; ++p)
+            if (p[0] == 0xFF && p[1] == 0x92 && p[6] == 0x8B)
+            {
+                std::memcpy(&g_vtSpeed, p + 2, 4);
+                break;
+            }
+        for (; p < end; ++p)
+            if (p[0] == 0x8B && p[1] == 0xCE && p[2] == 0xE8)
+            {
+                g_syncMoveSet = reinterpret_cast<FnSyncMoveSet>(const_cast<uint8_t*>(Pattern::RelativeTarget(p + 2)));
+                break;
+            }
+        g_setTensionLevel = reinterpret_cast<FnSetTensionLevel>(const_cast<uint8_t*>(Pattern::RelativeTarget(tension + 8)));
+        const bool sane = g_vtMoveTo && g_vtMoveTo < 0x1000 && !(g_vtMoveTo & 3) && g_vtSpeed && g_vtSpeed < 0x1000 &&
+                          !(g_vtSpeed & 3) && g_vtRemovePath && g_vtRemovePath < 0x1000 && !(g_vtRemovePath & 3) &&
+                          g_syncMoveSet && g_setTensionLevel;
+        if (!sane)
+            g_vtMoveTo = 0;
+        Log::Write("Actors: walking MoveToPosition +%X, speed +%X, RemovePath +%X, SyncMoveSet %p, SetTensionLevel %p%s",
+                   g_vtMoveTo, g_vtSpeed, g_vtRemovePath, reinterpret_cast<void*>(g_syncMoveSet),
+                   reinterpret_cast<void*>(g_setTensionLevel), sane ? "" : " (not trusted: off)");
+    }
+
     void Run(void* actor, Actors::Action action, Actors::Info& info)
     {
         float mat[9], pos[3];
@@ -361,7 +561,86 @@ bool Actors::Install()
         return false;
     g_available = Hook(ctor, reinterpret_cast<void*>(&h_Ctor), reinterpret_cast<void**>(&o_Ctor), "ZHM3Actor::ZHM3Actor") &&
                   Hook(dtor, reinterpret_cast<void*>(&h_Dtor), reinterpret_cast<void**>(&o_Dtor), "ZHM3Actor::~ZHM3Actor");
+    if (g_available)
+        InstallWalking(image);
     return g_available;
+}
+
+bool Actors::IsLive(void* actor)
+{
+    return actor && Alive(actor);
+}
+
+bool Actors::CanWalk()
+{
+    return g_vtMoveTo != 0;
+}
+
+int Actors::WalkTo(void* actor, const float feet[3], bool run)
+{
+    int result = 0;
+    if (!g_vtMoveTo || !IsLive(actor) || !CallWalk(actor, feet, run, result))
+        return 0;
+    return result;
+}
+
+void Actors::StopWalking(void* actor)
+{
+    if (g_vtMoveTo && IsLive(actor))
+        CallStop(actor);
+}
+
+void Actors::SetTensionLevel(void* actor, int level)
+{
+    if (g_setTensionLevel && IsLive(actor))
+        CallTensionLevel(actor, level);
+}
+
+void Actors::HoldTension(void* actor, float tension)
+{
+    if (!IsLive(actor))
+        return;
+    auto* a = static_cast<uint8_t*>(actor);
+    *reinterpret_cast<float*>(a + TENSION) = tension;
+    a[DECAY_TENSION] = 0;
+}
+
+void Actors::ReleaseTension(void* actor)
+{
+    if (IsLive(actor))
+        static_cast<uint8_t*>(actor)[DECAY_TENSION] = 1;
+}
+
+bool Actors::Speak(void* actor, int type)
+{
+    // The script's values for the trespass warnings (35 to 37): 5 for the last one.
+    return g_speak && IsLive(actor) && CallSpeak(actor, type, 5.f);
+}
+
+float Actors::Gesture(void* actor, const char* name)
+{
+    if (!g_findAnim || !g_animOf || !g_playAnim || !g_playUpper || !IsLive(actor))
+        return 0.f;
+    int frames = 0;
+    bool upper = false;
+    if (!CallGesture(actor, name, frames, upper))
+    {
+        Log::Write("Actors: no animation %s for %p", name, actor);
+        return 0.f;
+    }
+    // The game's animations run at 30 frames a second.
+    const float seconds = std::clamp(frames / 30.f, 0.5f, 4.f);
+    Log::Write("Actors: %p plays %s (%d frames, %s)", actor, name, frames, upper ? "upper body" : "whole body");
+    return seconds;
+}
+
+bool Actors::PauseScript(void* actor, bool paused)
+{
+    if (!g_scriptPaused || !IsLive(actor))
+        return false;
+    uint8_t& flags = static_cast<uint8_t*>(actor)[g_scriptPaused];
+    flags = paused ? uint8_t(flags | 1) : uint8_t(flags & ~1);
+    return true;
 }
 
 bool Actors::Available()

@@ -72,4 +72,15 @@ namespace Awareness
 
     // The object a ZREF names (ZGeomBuffer::GeomRefToPtr), or nullptr.
     void* Object(uint32_t ref);
+
+    // The zone of the room 47 stands in (ZHitman3), whatever a script imposes; 0 if unknown.
+    int RoomZone();
+    // Whether the suit 47 wears allows the zone (the suit's own IsZoneAllowed, as
+    // UpdateClearance asks it). Zones 0 and 1 are allowed to everyone.
+    bool ZoneAllowed(int zone);
+    // A zone imposed on 47 the way the mission scripts do it (ZHitman3's custom zone, which
+    // wins over the room's), and the game asked to judge it again: Escort makes him "public"
+    // while a guard leads him out. Lift puts back what was there. Game's thread only.
+    void ImposeZone(int zone);
+    void LiftZone();
 }

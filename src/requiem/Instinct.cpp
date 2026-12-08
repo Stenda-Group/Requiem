@@ -10,6 +10,7 @@
 #include "Render.h"
 #include "Settings.h"
 #include "Sound.h"
+#include "Textures.h"
 
 #include <MinHook.h>
 #include <d3dcompiler.h>
@@ -120,6 +121,11 @@ namespace
     float g_strength = 0.f;
     bool g_held = false;
     LARGE_INTEGER g_last{}, g_frequency{};
+    // The last time it was turned on or off, and the HD textures' counters then: a frame that
+    // runs long right after is written down with what was going on (the "freeze" Julien felt).
+    LARGE_INTEGER g_toggled{};
+    Textures::Stats g_toggleStats;
+    int g_slowReported = 0;
 
     IDirect3DDevice9* g_device = nullptr;
     IDirect3DPixelShader9* g_flat = nullptr;    // mask: one colour
@@ -598,6 +604,107 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
         }
     }
 
+    // A target the level gives no icon (a tourist chosen by a mod) is not on the map at all,
+    // whatever its colour. Every frame the map rebuilds the icon list of the floor it shows
+    // (count back to 0, then one entry per person of that floor who has an icon); right after,
+    // each of the mod's targets missing from it is added the way the game adds its own: the
+    // same Add, the handle of the person, his pose as the first position, and only if the
+    // game's own test puts him on the floor shown. The draw then treats him like the others.
+    using FnMapRebuild = void(__fastcall*)(void* map, void* edx, float scale);
+    using FnIconAdd = uint8_t*(__thiscall*)(void* list, int type, uint32_t handle);
+    using FnHandleOf = uint32_t(__thiscall*)(const void* object);
+    using FnPose = void(__thiscall*)(const void* object, float* mat, float* pos);
+    using FnFloorOf = const uint8_t*(__thiscall*)(void* map, const void* object);
+    FnMapRebuild o_MapRebuild = nullptr;
+    FnIconAdd g_iconAdd = nullptr;
+    FnHandleOf g_handleOf = nullptr;
+    FnPose g_pose = nullptr;
+    FnFloorOf g_floorOf = nullptr;
+    constexpr uint32_t MAP_LIST = 0x1D0;      // the map's CMapIconDraw
+    uint32_t g_mapFloor = 0;                  // the map's floor shown (2ACh), read from the rebuild
+    constexpr uint32_t MAP_CAPACITY = 0x100;  // the game's own bound (it breaks above)
+
+    bool OnMapAlready(const uint8_t* list, uint32_t count, uint32_t handle, const void* actor)
+    {
+        const void* base = *reinterpret_cast<const void* const*>(static_cast<const uint8_t*>(actor) + 4);
+        for (uint32_t i = 0; i < count; ++i)
+        {
+            const uint32_t h = *reinterpret_cast<const uint32_t*>(list + MAP_ENTRIES + i * MAP_STRIDE + 4);
+            if (h == handle)
+                return true;
+            const void* who = h ? g_resolve(h) : nullptr;
+            if (who == actor ||
+                (who && base && *reinterpret_cast<const void* const*>(static_cast<const uint8_t*>(who) + 4) == base))
+                return true;
+        }
+        return false;
+    }
+
+    int AddMissingTargets(uint8_t* map)
+    {
+        uint8_t* list = *reinterpret_cast<uint8_t**>(map + MAP_LIST);
+        const uint8_t* floor = *reinterpret_cast<const uint8_t* const*>(map + g_mapFloor);
+        if (!list || !floor)
+            return 0;
+        int added = 0;
+        for (const void* t : g_modTargets)
+        {
+            uint32_t& count = *reinterpret_cast<uint32_t*>(list + MAP_COUNT);
+            if (count >= MAP_CAPACITY)
+                break;
+            Actors::Info info;
+            if (!t || !Actors::IsLive(const_cast<void*>(t)) || !Actors::ReadOne(const_cast<void*>(t), info))
+                continue;
+            // Hidden by the level (its geometry's flag 400h), as the game's own test.
+            const uint8_t* base = *reinterpret_cast<const uint8_t* const*>(static_cast<const uint8_t*>(t) + 4);
+            if (!base || (*reinterpret_cast<const uint32_t*>(base + 0x3C) & 0x400))
+                continue;
+            const uint8_t* where = g_floorOf(map, t);
+            if (!where || *reinterpret_cast<const uint32_t*>(where + 4) != *reinterpret_cast<const uint32_t*>(floor + 4))
+                continue;
+            const uint32_t handle = g_handleOf(t);
+            if (!handle || OnMapAlready(list, count, handle, t))
+                continue;
+            const int type = info.state == int(Actors::State::Dead) ? ICON_TARGET_DEAD : ICON_TARGET;
+            uint8_t* entry = g_iconAdd(list, type, handle);
+            if (!entry)
+                continue;
+            // Position at +8, orientation at +14h: where the draw starts from.
+            g_pose(t, reinterpret_cast<float*>(entry + 0x14), reinterpret_cast<float*>(entry + 8));
+            ++added;
+        }
+        return added;
+    }
+
+    int TryAddMissingTargets(void* map)
+    {
+        __try
+        {
+            return AddMissingTargets(static_cast<uint8_t*>(map));
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return -1;
+        }
+    }
+
+    void __fastcall h_MapRebuild(void* map, void* edx, float scale)
+    {
+        o_MapRebuild(map, edx, scale);
+        if (!g_modChose || g_modTargets.empty())
+            return;
+        const int added = TryAddMissingTargets(map);
+        static int s_added = -2;
+        if (added != s_added)
+        {
+            s_added = added;
+            if (added < 0)
+                Log::Write("Map: adding the mod's targets faulted");
+            else
+                Log::Write("Map: %d of the mod's targets added to the floor shown (the level gave them no icon)", added);
+        }
+    }
+
     void __fastcall h_MapDraw(void* self, void* edx, void* a, void* b)
     {
         std::vector<Swap> swaps;
@@ -634,6 +741,34 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
             return;
         }
         Hook(draw, reinterpret_cast<void*>(&h_MapDraw), reinterpret_cast<void**>(&o_MapDraw), "CMapIconDraw::Draw");
+
+        // The rebuild of the floor's list (the map's, every frame), and what it calls.
+        const uint8_t* rebuild = Pattern::Find(image,
+            "6A FF 68 ?? ?? ?? ?? 64 A1 00 00 00 00 50 64 89 25 00 00 00 00 83 EC 30 53 55 8B D9 "
+            "8B 83 D0 01 00 00 8B 4C 24 48", "the map's rebuild of its icons");
+        // call [eax+280h] / mov ecx, eax / call <handle of> / ... / mov ecx, [ebx+1D0h] / call <add>
+        const uint8_t* add = Pattern::Find(image,
+            "FF 90 80 02 00 00 8B C8 E8 ?? ?? ?? ?? 85 C0 74 02 8B F8 8B 4E 08 57 51 8B 8B D0 01 00 00 E8",
+            "the icons' add");
+        // lea ecx, [ebp+8] / push ecx / add ebp, 14h / push ebp / mov ecx, eax / call <pose>
+        const uint8_t* pose = Pattern::Find(image, "8D 4D 08 51 83 C5 14 55 8B C8 E8", "an icon's pose");
+        // push esi / mov ecx, edi / call <floor of> / test eax, eax / je / mov edx, [eax+4] / ...
+        const uint8_t* floorOf = Pattern::Find(image,
+            "56 8B CF E8 ?? ?? ?? ?? 85 C0 74 ?? 8B 50 04 8B 44 24 14 8B 48 04", "a person's floor");
+        // mov ebp, [ebx+<floor shown>] / lea esi, [ebx+1D4h]
+        const uint8_t* shown = Pattern::Find(image, "8B AB ?? ?? 00 00 8D B3 D4 01 00 00", "the floor shown");
+        if (!rebuild || !add || !pose || !floorOf || !shown)
+        {
+            Log::Write("Map: the floor's rebuild not recognised: targets without an icon stay off the map");
+            return;
+        }
+        g_handleOf = reinterpret_cast<FnHandleOf>(const_cast<uint8_t*>(Pattern::RelativeTarget(add + 8)));
+        g_iconAdd = reinterpret_cast<FnIconAdd>(const_cast<uint8_t*>(Pattern::RelativeTarget(add + 30)));
+        g_pose = reinterpret_cast<FnPose>(const_cast<uint8_t*>(Pattern::RelativeTarget(pose + 10)));
+        g_floorOf = reinterpret_cast<FnFloorOf>(const_cast<uint8_t*>(Pattern::RelativeTarget(floorOf + 3)));
+        g_mapFloor = *reinterpret_cast<const uint32_t*>(shown + 2);
+        Hook(rebuild, reinterpret_cast<void*>(&h_MapRebuild), reinterpret_cast<void**>(&o_MapRebuild),
+             "CMap::RebuildIcons");
     }
 
     // ---------------------------------------------------------------- the sound
@@ -691,6 +826,19 @@ void Instinct::Frame()
     QueryPerformanceCounter(&now);
     float dt = g_last.QuadPart ? float(double(now.QuadPart - g_last.QuadPart) / double(g_frequency.QuadPart)) : 0.f;
     g_last = now;
+    if (g_toggled.QuadPart && dt > 0.04f && g_slowReported < 5)
+    {
+        const double since = double(now.QuadPart - g_toggled.QuadPart) / double(g_frequency.QuadPart);
+        if (since < 2.0)
+        {
+            const Textures::Stats t = Textures::GetStats();
+            Log::Write("Instinct: a frame of %.0f ms, %.2f s after it was turned %s (HD textures since: %u loaded, "
+                       "%u identified, %u put off to later frames)",
+                       dt * 1000.f, since, g_held ? "on" : "off", t.loads - g_toggleStats.loads,
+                       t.seen - g_toggleStats.seen, t.deferred - g_toggleStats.deferred);
+            ++g_slowReported;
+        }
+    }
     dt = (std::min)(dt, 0.1f);
 
     const Settings& s = Config::Get();
@@ -702,6 +850,9 @@ void Instinct::Frame()
         g_held = held;
         Log::Write("Instinct %s", held ? "on" : "off");
         Announce(held);
+        g_toggled = now;
+        g_toggleStats = Textures::GetStats();
+        g_slowReported = 0;
     }
     g_strength = std::clamp(g_strength + (held ? dt / FADE_IN : -dt / FADE_OUT), 0.f, 1.f);
 
@@ -856,7 +1007,17 @@ void Instinct::BeforeCopy(IDirect3DDevice9* device, IDirect3DSurface9* source, u
         g_scene = source;
         Log::Write("Instinct: scene target %p", static_cast<void*>(source));
     }
-    if (g_strength <= 0.f || !source || !Player::InMission() || !Prepare(device))
+    if (!source || !Player::InMission())
+        return;
+    if (g_strength <= 0.f)
+    {
+        // Ready before it is wanted: compiling the shaders and making two screen-sized
+        // targets on the first press held that frame up (and again after every Reset).
+        if (Config::Get().instinct && !g_failed && (!g_flat || !g_mask || device != g_device))
+            Prepare(device);
+        return;
+    }
+    if (!Prepare(device))
         return;
     ClearMask(device); // nobody drawn this frame: an empty mask, the grey only
     if (FAILED(o.StretchRect(device, source, nullptr, g_copySurface, nullptr, D3DTEXF_NONE)))

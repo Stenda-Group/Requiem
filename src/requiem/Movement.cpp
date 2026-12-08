@@ -44,8 +44,10 @@ namespace
     // it. Part of what they take is the same whatever the step's length, so the shorter
     // the frame, the smaller that fifth: at 180 fps, sliding along a door leaf gives 0.193
     // where 60 fps gives 0.2, and 47 is put back every frame, for good. Below 1/60 s the
-    // threshold follows the frame (half of it at 120 fps and above): a wall met head-on
-    // (almost nothing covered) still stops him; a slide no longer does.
+    // threshold follows the frame, never below 0.18 (nine tenths of it): a wall met head-on
+    // (almost nothing covered) still stops him; a slide no longer does. Lower (half of it, as it
+    // first was) let through steps the collisions had pushed back hard: at the edge of an
+    // elevator's hatch or a window sill they took 47 off the floor, and he fell through the map.
     bool __fastcall h_Blocked(void* self, void* edx, const float* wanted, const float* actual, const float* old)
     {
         const bool blocked = o_Blocked(self, edx, wanted, actual, old);
@@ -57,7 +59,7 @@ namespace
         const float want = Flat(old, wanted);
         if (want <= 1e-4f)
             return blocked;
-        const float threshold = BLOCKED_RATIO * (std::max)(0.5f, dt / STEP);
+        const float threshold = BLOCKED_RATIO * (std::max)(0.9f, dt / STEP);
         if (Flat(old, actual) < threshold * want)
             return true;
         ++g_freed;
@@ -70,6 +72,33 @@ namespace
             g_lastReport = now;
         }
         return false;
+    }
+
+    // ZPlayer::EnableCollision (__thiscall), whose two fields are read from its own code:
+    // dec dword [ecx+count] / jnz +7 / mov byte [ecx+enabled], 1 / ret. Its pair,
+    // DisableCollision, adds a lock and turns the collisions off. The game's version takes a
+    // lock off whatever the count: climbing through a window turns them back on at the end
+    // even when it never turned them off (it only does so if they were on). The count then
+    // stands at -1; the next climb (an elevator's hatch, a wall) takes it to 0 and back to -1,
+    // never through 0 again: the collisions stay off for good, and once he walks 47 falls
+    // through the floor. Here an unlock with no lock left keeps the count at 0 and the
+    // collisions on, which is what the count means.
+    using FnEnable = void(__fastcall*)(void* self, void* edx);
+    FnEnable o_Enable = nullptr;
+    uint32_t g_lockCount = 0, g_enabledFlag = 0; // offsets in ZPlayer
+    int g_unmatched = 0;
+
+    void __fastcall h_Enable(void* self, void* edx)
+    {
+        auto* p = static_cast<uint8_t*>(self);
+        int32_t& count = *reinterpret_cast<int32_t*>(p + g_lockCount);
+        if (count > 0)
+            return o_Enable(self, edx);
+        if (g_unmatched++ < 20)
+            Log::Write("Collision: one unlock too many on %s (lock count %d): kept at 0, collisions on",
+                       self == Player::HitmanObject() ? "47" : "an actor", count);
+        count = 0;
+        p[g_enabledFlag] = 1;
     }
 
     bool Hook(const uint8_t* target, void* detour, void** original, const char* name)
@@ -99,6 +128,14 @@ bool Movement::Install()
     if (!move || !blocked)
         return false;
     g_Delta = reinterpret_cast<FnDelta>(const_cast<uint8_t*>(Pattern::RelativeTarget(move + 16)));
+    // ZPlayer::EnableCollision: dec dword [ecx+count] / jnz +7 / mov byte [ecx+enabled], 1 / ret
+    if (const uint8_t* enable = Pattern::Find(image, "FF 89 ?? ?? 00 00 75 07 C6 81 ?? ?? 00 00 01 C3",
+                                              "ZPlayer::EnableCollision"))
+    {
+        g_lockCount = *reinterpret_cast<const uint32_t*>(enable + 2);
+        g_enabledFlag = *reinterpret_cast<const uint32_t*>(enable + 10);
+        Hook(enable, reinterpret_cast<void*>(&h_Enable), reinterpret_cast<void**>(&o_Enable), "ZPlayer::EnableCollision");
+    }
     return Hook(blocked, reinterpret_cast<void*>(&h_Blocked), reinterpret_cast<void**>(&o_Blocked),
                 "ZHM3MovementPrimaryMove::IsMovementBlocked");
 }

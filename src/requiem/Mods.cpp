@@ -1231,6 +1231,7 @@ void Mods::Load()
     g_api.SetUpgrades = &ApiSetUpgrades;
     g_api.ScenePhoto = &ApiScenePhoto;
     g_api.ActorPhotoAngle = &ApiActorPhotoAngle;
+    g_api.SetPauseMenu = &MainMenu::HidePauseButtons;
     Overlay::ModApi(g_api); // scene, language, drawing and menu
 
     const std::wstring folder = Game::RequiemFolder() + L"\\mods";

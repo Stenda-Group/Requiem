@@ -42,6 +42,8 @@
  * events of version 5 must check api->version >= 5 first.
  *
  * Version 6 adds ActorPhotoAngle: a photo of a person from below or from above.
+ *
+ * Version 7 adds SetPauseMenu: buttons of the pause menu left out (restart, load, save).
  */
 #ifndef REQUIEM_MOD_H
 #define REQUIEM_MOD_H
@@ -55,7 +57,7 @@
 #endif
 
 /* Raised when RequiemApi gains functions (added at the end: older mods keep working). */
-#define REQUIEM_API_VERSION 6
+#define REQUIEM_API_VERSION 7
 
 /* RequiemActor.kind */
 enum RequiemActorKind
@@ -136,6 +138,11 @@ enum RequiemPhotoFraming
     REQUIEM_PHOTO_FACE = 0, /* head and shoulders */
     REQUIEM_PHOTO_BODY = 1  /* from head to foot: the clothes */
 };
+
+/* RequiemApi.SetPauseMenu (version 7): the pause menu's buttons to leave out, as bits. */
+#define REQUIEM_PAUSE_RESTART 1
+#define REQUIEM_PAUSE_LOAD 2
+#define REQUIEM_PAUSE_SAVE 4
 
 /* RequiemApi.SetObjective (version 5) */
 enum RequiemObjectiveState
@@ -465,6 +472,13 @@ typedef struct RequiemApi
        where the face looks: someone bowed over a table shows the top of his head from the
        front, and his face from below. */
     int (*ActorPhotoAngle)(void* handle, int framing, float yaw, float pitch, int width, int height, const char* path);
+
+    /* --- Version 7 --- */
+
+    /* The pause menu's buttons left out (REQUIEM_PAUSE_*), 0 gives them back. The game reads its
+       pause menu as a mission loads: it applies from the next mission loaded. Kept until called
+       again. */
+    void (*SetPauseMenu)(int hidden);
 } RequiemApi;
 
 typedef struct RequiemModInfo

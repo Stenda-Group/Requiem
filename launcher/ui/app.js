@@ -712,6 +712,7 @@ const SCHEMA = [
     ['Game.free_saves', 'toggle', 'saves', '1'],
     ['Game.unlock_weapons', 'toggle', 'arsenal', '1'],
     ['Game.trespass_hud', 'toggle', 'trespass', '1'],
+    ['Game.escort', 'toggle', 'escort', '1'],
     ['Game.suspicion_hud', 'toggle', 'suspicion', '1'],
     ['Game.rating_hud', 'toggle', 'rating', '1'],
     ['Game.objectives_hud', 'toggle', 'objectives', '1'],

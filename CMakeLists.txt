@@ -90,6 +90,7 @@ add_library(Requiem SHARED
     src/requiem/FreeCam.cpp
     src/requiem/Mods.cpp
     src/requiem/Awareness.cpp
+    src/requiem/Escort.cpp
     src/requiem/Rating.cpp
     src/requiem/Arsenal.cpp
     src/requiem/Photo.cpp

@@ -9,6 +9,7 @@
 #include <windows.h>
 #include <cstdio>
 #include <cstring>
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -148,8 +149,77 @@ namespace
         return out;
     }
 
+    // The pause menu's buttons a mod asked to hide (MainMenu::HidePauseButtons): the pause menu,
+    // window "IngameMenu", is in menu\ingame.xml of each mission, read as the mission loads.
+    std::atomic<int> g_pauseHidden{0};
+
+    // ingame.xml without those buttons; empty if the text is not that file's or nothing is hidden.
+    std::string WithoutPauseButtons(const char* data, int size, int hidden)
+    {
+        const std::string text(data, size);
+        size_t window = std::string::npos;
+        for (size_t at = text.find("<Window Name=\"IngameMenu\""); at != std::string::npos;
+             at = text.find("<Window Name=\"IngameMenu\"", at + 1))
+            if (!InComment(text, at))
+            {
+                window = at;
+                break;
+            }
+        if (window == std::string::npos)
+            return {};
+        size_t end = text.find("</Window>", window);
+        if (end == std::string::npos)
+            return {};
+        struct Hide
+        {
+            int flag;
+            const char* text;
+        };
+        static const Hide HIDE[] = {{MainMenu::PAUSE_RESTART, "Text=\"Buttons/Restart\""},
+                                    {MainMenu::PAUSE_LOAD, "Text=\"SaveLoad/LoadGame\""},
+                                    {MainMenu::PAUSE_SAVE, "Text=\"SaveLoad/SaveGame\""}};
+        std::string out = text;
+        int removed = 0;
+        for (const Hide& h : HIDE)
+        {
+            if (!(hidden & h.flag))
+                continue;
+            // Every element of the window that carries it (one per platform), the line with it.
+            for (size_t at = out.find(h.text, window); at != std::string::npos && at < end; at = out.find(h.text, at))
+            {
+                const size_t open = out.rfind("<GuiElement", at);
+                const size_t close = out.find("/>", at);
+                if (open == std::string::npos || open < window || close == std::string::npos || close > end)
+                    break;
+                size_t from = open;
+                while (from > 0 && (out[from - 1] == ' ' || out[from - 1] == '\t'))
+                    --from;
+                if (from > 0 && out[from - 1] == '\n')
+                    --from;
+                if (from > 0 && out[from - 1] == '\r')
+                    --from;
+                out.erase(from, close + 2 - from);
+                end -= close + 2 - from;
+                at = from;
+                ++removed;
+            }
+        }
+        if (!removed)
+            return {};
+        Log::Write("Pause menu: %d button(s) hidden for a mod (restart %s, load %s, save %s)", removed,
+                   hidden & MainMenu::PAUSE_RESTART ? "hidden" : "kept", hidden & MainMenu::PAUSE_LOAD ? "hidden" : "kept",
+                   hidden & MainMenu::PAUSE_SAVE ? "hidden" : "kept");
+        return out;
+    }
+
     int __fastcall h_Parse(void* reader, void* edx, const char* text, int size, int flag)
     {
+        if (const int hidden = g_pauseHidden.load(); text && size > 0 && hidden)
+        {
+            const std::string changed = WithoutPauseButtons(text, size, hidden);
+            if (!changed.empty())
+                return o_Parse(reader, edx, changed.data(), int(changed.size()), flag);
+        }
         if (text && size > 0 && !g_buttons.empty())
         {
             const std::string changed = WithButtons(text, size);
@@ -224,4 +294,11 @@ void MainMenu::Frame()
     for (const std::string& name : names)
         if (!Profiles::OpenNamed(name.c_str()))
             Log::Write("Main menu: \"%s\" not opened: no window of the menus is shown", name.c_str());
+}
+
+void MainMenu::HidePauseButtons(int hidden)
+{
+    const int was = g_pauseHidden.exchange(hidden & (PAUSE_RESTART | PAUSE_LOAD | PAUSE_SAVE));
+    if (was != g_pauseHidden.load())
+        Log::Write("Pause menu: buttons hidden from the next mission loaded: %d", g_pauseHidden.load());
 }
