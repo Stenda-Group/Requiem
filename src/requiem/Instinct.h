@@ -50,4 +50,15 @@ namespace Instinct
     // A mod's own targets (RequiemApi::InstinctTargets): only they are red, the mission's targets
     // are drawn as what they otherwise are. Cleared with the mission; count < 0 clears it too.
     void SetTargets(void* const* handles, int count);
+
+    // The kind shown for an actor (Actors tab): with a mod's own targets, those it ever listed
+    // in this mission are targets (3) and the mission's own ones are "the mission's" (7).
+    int ShownKind(const void* actor, int kind);
+
+    // The level's exits, as its map marks them (its ExitPoint icons): up to max
+    // positions (x, y, z each, the level's coordinates). 0 outside a mission.
+    int ExitPoints(float* out, int max);
+    // The exit 47 stands in (1 for the first), 0 if none: inside its trigger box, grown by margin
+    // (centimetres) on every side, or near its point when the exit is not a box.
+    int HitmanAtExit(float margin);
 }

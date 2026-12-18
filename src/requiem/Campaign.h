@@ -42,6 +42,9 @@ namespace Campaign
     bool Hiding();
     // Queued for the next frame; false outside a mission. reason: UTF-8, a key or a text.
     bool FailMission(const char* reason);
+    // After the next completed mission, its statistics lead to the main menu: no newspaper, no
+    // briefing of the next mission, no profile saved on the way. false: the game's own way.
+    bool MainMenuAfterMission(bool on);
 
     // How the mission ended, once: false when nothing happened since the previous call.
     // completed: the exit was reached; otherwise reason holds what the failure screen shows.

@@ -150,7 +150,7 @@ namespace
     {
         __try
         {
-            uint8_t* data = Player::GameData();
+            uint8_t* data = Player::InMission() ? Player::GameData() : nullptr; // torn down after the mission
             if (!data)
                 return false;
             uint8_t* main = *reinterpret_cast<uint8_t**>(data + MAIN_CAMERA);
@@ -281,7 +281,7 @@ namespace
     {
         __try
         {
-            uint8_t* data = Player::GameData();
+            uint8_t* data = Player::InMission() ? Player::GameData() : nullptr; // torn down after the mission
             uint8_t* main = data ? *reinterpret_cast<uint8_t**>(data + MAIN_CAMERA) : nullptr;
             uint8_t* camera = main ? *reinterpret_cast<uint8_t**>(main + CAMERA_CONTROL) : nullptr;
             return camera ? *reinterpret_cast<void**>(camera + CAMERA_GEOM) : nullptr;

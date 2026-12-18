@@ -84,6 +84,7 @@ add_library(Requiem SHARED
     src/requiem/Sound.cpp
     src/requiem/Muffle.cpp
     src/requiem/Player.cpp
+    src/requiem/Items.cpp
     src/requiem/Actors.cpp
     src/requiem/GameText.cpp
     src/requiem/Identity.cpp

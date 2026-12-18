@@ -444,6 +444,36 @@ namespace
         return s == MH_OK;
     }
 
+    // After a completed mission the game loads, one after the other, the mission's statistics
+    // (Mxx_postmission), its newspaper (Mxx_News), then the next briefing, saving the profile on
+    // the way (ZLevelLinking::GetNextSceneName). A mod may want its player back in the main menu
+    // right after the statistics: every scene is loaded through the engine data's LoadScene
+    // (slot read from the podium's own call, LoadScene("HitmanBloodmoney") after the credits),
+    // and the newspaper's name is swapped there for the main menu's, as the podium does.
+    using FnLoadScene = int(__fastcall*)(void* engine, void* edx, const char* name);
+    FnLoadScene o_LoadScene = nullptr;
+    uint32_t g_loadSceneSlot = 0;
+    const char* g_mainMenuScene = nullptr; // "HitmanBloodmoney", the game's own string
+    std::atomic<bool> g_menuAfterMission{false};
+    bool g_loadSceneHooked = false;
+
+    bool EndsWith(const char* text, const char* end)
+    {
+        const size_t a = strlen(text), b = strlen(end);
+        return a >= b && _stricmp(text + a - b, end) == 0;
+    }
+
+    int __fastcall h_LoadScene(void* engine, void* edx, const char* name)
+    {
+        if (name && g_menuAfterMission.load() && EndsWith(name, "_News"))
+        {
+            g_menuAfterMission = false;
+            Log::Write("Campaign: \"%s\" replaced by the main menu (asked by a mod)", name);
+            name = g_mainMenuScene;
+        }
+        return o_LoadScene(engine, edx, name);
+    }
+
     // --- The game thread's part ---------------------------------------------------------
 
     bool CallSelect(int row)
@@ -726,6 +756,16 @@ namespace
 bool Campaign::Install()
 {
     const Pattern::Region image = Pattern::GameImage();
+    // The podium: mov eax, [g_pSysInterface] / mov ecx, [eax+engine] / mov edx, [ecx] /
+    // push "HitmanBloodmoney" / call [edx+LoadScene] / mov eax, [g_pGameData] /
+    // mov ecx, [eax+A40h] (47) / mov ecx, [ecx+B50h] (his camera control)
+    if (const uint8_t* podium = Pattern::Find(image,
+            "A1 ?? ?? ?? ?? 8B 88 B8 00 00 00 8B 11 68 ?? ?? ?? ?? FF 92 ?? ?? 00 00 A1 ?? ?? ?? ?? 8B 88 40 0A 00 00 "
+            "8B 89 50 0B 00 00", "the podium's LoadScene"))
+    {
+        g_mainMenuScene = *reinterpret_cast<const char* const*>(podium + 14);
+        g_loadSceneSlot = *reinterpret_cast<const uint32_t*>(podium + 20);
+    }
     // ZLevelLinking::GetLevelName: if (0 <= i < 13) return table[i].name.
     const uint8_t* name = Pattern::Find(image, "8B 44 24 04 85 C0 7C ?? 83 F8 0D 7D ?? C1 E0 05 8B 80 ?? ?? ?? ?? C2 04 00",
                                         "ZLevelLinking::GetLevelName");
@@ -793,6 +833,16 @@ bool Campaign::Install()
 
 void Campaign::Frame()
 {
+    // The engine data's LoadScene, hooked once the engine data exists.
+    if (!g_loadSceneHooked && g_loadSceneSlot)
+        if (uint8_t* sys = Player::SystemInterface())
+            if (void* engine = *reinterpret_cast<void**>(sys + 0xB8))
+            {
+                g_loadSceneHooked = true;
+                Hook((*reinterpret_cast<void* const* const*>(engine))[g_loadSceneSlot / 4],
+                     reinterpret_cast<void*>(&h_LoadScene), reinterpret_cast<void**>(&o_LoadScene),
+                     "ZEngineData::LoadScene");
+            }
     // The text lookup is a function of the game's, but its table exists only once the engine
     // has started.
     if (!g_textHooked)
@@ -873,6 +923,15 @@ const char* Campaign::WindowInstead(const char* name)
 bool Campaign::Hiding()
 {
     return g_direct.load() != Direct::Off;
+}
+
+bool Campaign::MainMenuAfterMission(bool on)
+{
+    if (!o_LoadScene || !g_mainMenuScene)
+        return false;
+    if (g_menuAfterMission.exchange(on) != on)
+        Log::Write("Campaign: after this mission, %s", on ? "the main menu once its statistics are read" : "the game's own way");
+    return true;
 }
 
 bool Campaign::FailMission(const char* reason)

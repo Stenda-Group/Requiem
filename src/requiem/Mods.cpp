@@ -891,6 +891,29 @@ namespace
         return Campaign::FailMission(reason) ? 1 : 0;
     }
 
+    int ApiCompleteMission()
+    {
+        if (!Player::InMission())
+            return 0;
+        Player::Request(Player::Action::CompleteLevel);
+        return 1;
+    }
+
+    int ApiExitPoints(float* out, int max)
+    {
+        return Instinct::ExitPoints(out, max);
+    }
+
+    int ApiHitmanAtExit()
+    {
+        return Instinct::HitmanAtExit(50.f);
+    }
+
+    int ApiMainMenuAfterMission(int on)
+    {
+        return Campaign::MainMenuAfterMission(on != 0) ? 1 : 0;
+    }
+
     int ApiDifficulty()
     {
         return Missions::Difficulty();
@@ -1232,6 +1255,10 @@ void Mods::Load()
     g_api.ScenePhoto = &ApiScenePhoto;
     g_api.ActorPhotoAngle = &ApiActorPhotoAngle;
     g_api.SetPauseMenu = &MainMenu::HidePauseButtons;
+    g_api.CompleteMission = &ApiCompleteMission;
+    g_api.ExitPoints = &ApiExitPoints;
+    g_api.HitmanAtExit = &ApiHitmanAtExit;
+    g_api.MainMenuAfterMission = &ApiMainMenuAfterMission;
     Overlay::ModApi(g_api); // scene, language, drawing and menu
 
     const std::wstring folder = Game::RequiemFolder() + L"\\mods";

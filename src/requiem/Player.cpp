@@ -38,6 +38,7 @@ namespace
         FnCheat giveAll = nullptr;
         FnCheat completeLevel = nullptr;
         FnCheat beamHere = nullptr;
+        FnCheat giveSome = nullptr;
     } g;
 
     bool g_available = false;
@@ -134,6 +135,8 @@ namespace
     constexpr uint32_t VT_MOVE_TO_MAT_POS = 0x2A4;   // MoveToMatPos(const float* mat, const float* pos)
     constexpr uint32_t VT_GET_CENTER_SPHERE = 0x564; // GetCenterSphere(float* mat, float* pos, float* size)
     using FnMoveToMatPos = void(__thiscall*)(void* self, const float* mat, const float* pos);
+    constexpr uint32_t VT_GET_MOVEMENT = 0x628; // ZPlayer::GetMovement(ZHM3MOVEMENTS type)
+    using FnGetMovement = void*(__thiscall*)(void* self, int type);
     using FnGetCenterSphere = void(__thiscall*)(void* self, float* mat, float* pos, float* size);
 
     void* Hitman()
@@ -198,6 +201,15 @@ namespace
         float inside[3]{}; // his feet when the view was last inside the level (FreeCam::ViewHeld)
         DWORD lastTick = 0;
     } g_noclip;
+
+    // 47's MoveToMatPos (slot 574h, through 2A4h) writes into his movement of type 2 without
+    // testing it. While a level loads, 47 exists before the game has made his movements: moving
+    // him then wrote through null, and the game crashed (two dumps of 18/12/2026, no clip left
+    // on from the contract before, the next one loading after the main menu).
+    bool CanBeMoved(void* hitman)
+    {
+        return hitman && Virtual<FnGetMovement>(hitman, VT_GET_MOVEMENT)(hitman, 2) != nullptr;
+    }
 
     void NoclipStart(void* hitman)
     {
@@ -306,8 +318,19 @@ namespace
 
     void NoclipFrame()
     {
-        const Settings& s = Config::Get();
+        Settings& s = Config::Get();
         void* hitman = Hitman();
+        // No clip ends with the mission: the next one starts on foot.
+        static void* s_lastHitman = nullptr;
+        if (hitman != s_lastHitman)
+        {
+            if (s_lastHitman && s.noclip)
+            {
+                s.noclip = false;
+                Log::Write("No clip off: the mission ended");
+            }
+            s_lastHitman = hitman;
+        }
         const bool testing = NoclipTesting(hitman);
         KeepFromFalls(hitman && (s.noclip || testing));
         FreeCam::SetNoclipView(hitman && (s.noclip || testing) && !(testing && g_testNoHold));
@@ -323,6 +346,8 @@ namespace
                 g_noclip.active = false;
             return;
         }
+        if (!CanBeMoved(hitman))
+            return;
         if (!g_noclip.active || g_noclip.hitman != hitman)
             NoclipStart(hitman);
         const DWORD now = GetTickCount();
@@ -567,6 +592,7 @@ bool Player::Install()
     g.giveAll = reinterpret_cast<FnCheat>(EntryValue(init, LENGTH, "GiveAll"));
     g.completeLevel = reinterpret_cast<FnCheat>(EntryValue(init, LENGTH, "Complete level"));
     g.beamHere = reinterpret_cast<FnCheat>(EntryValue(init, LENGTH, "Beam here"));
+    g.giveSome = reinterpret_cast<FnCheat>(EntryValue(init, LENGTH, "Give some"));
     Log::Write("Player options: god mode %p, invisible %p, infinite clip %p, give all %p, complete %p, beam %p",
                static_cast<void*>(g.godMode), static_cast<void*>(g.invisible), static_cast<void*>(g.infClip),
                reinterpret_cast<void*>(g.giveAll), reinterpret_cast<void*>(g.completeLevel),
@@ -614,7 +640,7 @@ unsigned char* Player::GameData()
 bool Player::MoveHitman(const float feet[3])
 {
     void* hitman = Hitman();
-    if (!hitman)
+    if (!CanBeMoved(hitman))
         return false;
     float mat[9], centre[3], size[3];
     Virtual<FnGetCenterSphere>(hitman, VT_GET_CENTER_SPHERE)(hitman, mat, centre, size);
@@ -732,6 +758,11 @@ void Player::Frame()
         Log::Write("Player: complete the mission");
         g.completeLevel();
     }
+}
+
+const unsigned char* Player::GiveSomeCode()
+{
+    return reinterpret_cast<const unsigned char*>(g.giveSome);
 }
 
 unsigned char* Player::SystemInterface()

@@ -44,6 +44,9 @@
  * Version 6 adds ActorPhotoAngle: a photo of a person from below or from above.
  *
  * Version 7 adds SetPauseMenu: buttons of the pause menu left out (restart, load, save).
+ *
+ * Version 8 adds CompleteMission (the mission ended as won, with the game's own end),
+ * ExitPoints and HitmanAtExit (the level's exits), and MainMenuAfterMission.
  */
 #ifndef REQUIEM_MOD_H
 #define REQUIEM_MOD_H
@@ -57,7 +60,7 @@
 #endif
 
 /* Raised when RequiemApi gains functions (added at the end: older mods keep working). */
-#define REQUIEM_API_VERSION 7
+#define REQUIEM_API_VERSION 8
 
 /* RequiemActor.kind */
 enum RequiemActorKind
@@ -479,6 +482,26 @@ typedef struct RequiemApi
        pause menu as a mission loads: it applies from the next mission loaded. Kept until called
        again. */
     void (*SetPauseMenu)(int hidden);
+
+    /* --- Version 8 --- */
+
+    /* Ends the mission as won, as the game's "Complete level" does, whoever is still alive: for a
+       mod whose objectives are not the level's own, whose exit stays shut while its own targets
+       live. Done at the next frame; OnMissionOutcome then reports it completed. 0 outside a
+       mission. */
+    int (*CompleteMission)(void);
+    /* Where the level's exits are, as its map marks them: up to max points,
+       three floats each (the level's coordinates, as RequiemActor.pos); returns how many. A
+       level's exit only ends the mission once its own targets are dead: with this and
+       CompleteMission a mod lets 47 leave by them once its own objectives are met. */
+    int (*ExitPoints)(float* out, int max);
+    /* The exit 47 stands in, as the level's own trigger box holds him (1 for the first one the
+       map marks), 0 if none or outside a mission. */
+    int (*HitmanAtExit)(void);
+    /* on: once the next completed mission's statistics are read, the game goes to the main
+       menu instead of its newspaper, the next briefing and the saving of the profile. Set it
+       before or at the mission's end; 0 gives the game its own way back. 1 if possible. */
+    int (*MainMenuAfterMission)(int on);
 } RequiemApi;
 
 typedef struct RequiemModInfo

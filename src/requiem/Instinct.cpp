@@ -84,6 +84,7 @@ namespace
     // A mod's own targets, when it chose them (RequiemApi::InstinctTargets).
     bool g_modChose = false;
     std::vector<const void*> g_modTargets;
+    std::vector<const void*> g_modEver; // every one the mod listed in this mission, dead ones too
 
     int Family(const void* actor, int kind)
     {
@@ -771,6 +772,79 @@ float4 main(float2 uv : TEXCOORD0) : COLOR
              "CMap::RebuildIcons");
     }
 
+    // ---------------------------------------------------------------- the exits
+    //
+    // Each level's way out is its own business (a box that sends the level a message, which
+    // ends the mission only once the level's own targets are dead), but every exit also has an
+    // icon on the map: a CMapObject of type ExitPoint (8), registered with the map once shown
+    // (from the start in the levels seen). The map (ZHM3GameData +A54h) keeps them in a REFTAB at +1D4h: blocks
+    // (previous, next, count, pad) of records of EleSize dwords, the geometry's handle first,
+    // the icon's type third; full blocks hold BlkSize dwords, the last its count.
+    constexpr uint32_t GAMEDATA_MAP = 0xA54, MAP_ICONS = 0x1D4;
+    constexpr uint32_t ICON_EXIT = 8;
+
+    // Each exit's trigger: a box (ZBoxPrimitive, half sizes at +10h, along the rows of its
+    // matrix) whose entering is what the level answers to. Anything else: its point only.
+    constexpr uint32_t BOX_HALF = 0x10;
+    void* const* g_boxTable = nullptr;
+
+    struct ExitBox
+    {
+        float mat[9];
+        float pos[3];
+        float half[3]; // 0 when the exit is not a box
+    };
+
+    int ReadExits(ExitBox* out, int max)
+    {
+        const uint8_t* data = Player::GameData();
+        if (!data || !g_resolve || !g_pose)
+            return 0;
+        const uint8_t* map = *reinterpret_cast<const uint8_t* const*>(data + GAMEDATA_MAP);
+        if (!map)
+            return 0;
+        const uint8_t* tab = map + MAP_ICONS;
+        const auto* first = *reinterpret_cast<const uint32_t* const*>(tab + 4);
+        const auto* last = *reinterpret_cast<const uint32_t* const*>(tab + 8);
+        const int blockSize = *reinterpret_cast<const int*>(tab + 0x10);
+        const int eleSize = *reinterpret_cast<const int*>(tab + 0x18);
+        if (eleSize < 3 || eleSize > 16 || blockSize < eleSize || blockSize > 0x10000)
+            return 0;
+        int found = 0, blocks = 0;
+        for (const uint32_t* block = first; block && found < max && blocks < 256; ++blocks)
+        {
+            const int used = block == last ? int(block[2]) : blockSize;
+            for (int at = 0; at + eleSize <= used && found < max; at += eleSize)
+            {
+                const uint32_t* record = block + 4 + at;
+                if (record[2] != ICON_EXIT || !record[0])
+                    continue;
+                void* geom = g_resolve(record[0]);
+                if (!geom)
+                    continue;
+                ExitBox& e = out[found++];
+                g_pose(geom, e.mat, e.pos);
+                const bool box = g_boxTable && *reinterpret_cast<void* const* const*>(geom) == g_boxTable;
+                for (int i = 0; i < 3; ++i)
+                    e.half[i] = box ? reinterpret_cast<const float*>(static_cast<const uint8_t*>(geom) + BOX_HALF)[i] : 0.f;
+            }
+            block = reinterpret_cast<const uint32_t*>(block[1]);
+        }
+        return found;
+    }
+
+    int TryReadExits(ExitBox* out, int max)
+    {
+        __try
+        {
+            return ReadExits(out, max);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            return -1;
+        }
+    }
+
     // ---------------------------------------------------------------- the sound
 
     // The sound was far too loud next to the game (Julien): the slider's whole range is kept,
@@ -802,6 +876,7 @@ bool Instinct::Install()
             meshes += Hook(table[SLOT_DRAW], detours[i], reinterpret_cast<void**>(&o_Draw[i]), CLASSES[i] + 21);
 
     InstallMap(image);
+    g_boxTable = Pattern::Vtable(image, "ZBoxPrimitive");
     g_cameraTable = Pattern::Vtable(image, "ZRenderEntryCameraD3D");
     // mov eax, 2010h / call _chkstk / push ebx / mov ebx, [esp+2020h] (the volume list) /
     // mov edx, [ebx+5884h] (its count) / push ebp / xor ebp, ebp / cmp edx, ebp
@@ -862,6 +937,7 @@ void Instinct::Frame()
         g_environments.clear();
         g_modChose = false;
         g_modTargets.clear();
+        g_modEver.clear();
         return;
     }
     if (g_strength <= 0.f)
@@ -908,6 +984,96 @@ void Instinct::SetTargets(void* const* handles, int count)
     g_modTargets.clear();
     if (g_modChose && handles)
         g_modTargets.assign(handles, handles + count);
+    if (!g_modChose)
+        g_modEver.clear();
+    for (const void* t : g_modTargets)
+        if (std::find(g_modEver.begin(), g_modEver.end(), t) == g_modEver.end())
+            g_modEver.push_back(t);
+}
+
+namespace
+{
+    constexpr int MAX_EXITS = 16;
+
+    int Exits(ExitBox* boxes)
+    {
+        if (!Player::InMission())
+            return 0;
+        const int n = TryReadExits(boxes, MAX_EXITS);
+        static int s_logged = -2;
+        static const void* s_hitman = nullptr;
+        if (n != s_logged || s_hitman != Player::HitmanObject())
+        {
+            s_logged = n;
+            s_hitman = Player::HitmanObject();
+            if (n < 0)
+                Log::Write("Exits: reading the map's icons faulted");
+            else
+            {
+                Log::Write("Exits: %d on the level's map", n);
+                for (int i = 0; i < n; ++i)
+                    Log::Write("  exit %d at (%.0f, %.0f, %.0f), box %.0f x %.0f x %.0f", i + 1, boxes[i].pos[0],
+                               boxes[i].pos[1], boxes[i].pos[2], boxes[i].half[0] * 2, boxes[i].half[1] * 2,
+                               boxes[i].half[2] * 2);
+            }
+        }
+        return n < 0 ? 0 : n;
+    }
+}
+
+int Instinct::ExitPoints(float* out, int max)
+{
+    if (!out || max <= 0)
+        return 0;
+    ExitBox boxes[MAX_EXITS];
+    const int n = (std::min)(Exits(boxes), max);
+    for (int i = 0; i < n; ++i)
+        std::memcpy(out + i * 3, boxes[i].pos, sizeof(boxes[i].pos));
+    return n;
+}
+
+int Instinct::HitmanAtExit(float margin)
+{
+    ExitBox boxes[MAX_EXITS];
+    const int n = Exits(boxes);
+    float mat[9], centre[3], half = 0.f;
+    if (n <= 0 || !Player::HitmanPlacement(mat, centre, &half))
+        return 0;
+    // His feet, a little above the ground: boxes laid on the floor hold them, tall ones too.
+    const float p[3] = {centre[0], centre[1] - half + 30.f, centre[2]};
+    for (int i = 0; i < n; ++i)
+    {
+        const ExitBox& e = boxes[i];
+        const float d[3] = {p[0] - e.pos[0], p[1] - e.pos[1], p[2] - e.pos[2]};
+        if (e.half[0] > 0.f && e.half[1] > 0.f && e.half[2] > 0.f)
+        {
+            bool inside = true;
+            for (int axis = 0; axis < 3 && inside; ++axis)
+            {
+                const float* row = e.mat + axis * 3;
+                const float length = std::sqrt(row[0] * row[0] + row[1] * row[1] + row[2] * row[2]);
+                const float along = length > 1e-4f ? (d[0] * row[0] + d[1] * row[1] + d[2] * row[2]) / length : 0.f;
+                inside = std::fabs(along) <= e.half[axis] + margin;
+            }
+            if (inside)
+                return i + 1;
+        }
+        // Not a box: within 3 m of its point, on the same floor.
+        else if (std::sqrt(d[0] * d[0] + d[2] * d[2]) <= 300.f + margin && std::fabs(d[1]) <= 250.f + margin)
+            return i + 1;
+    }
+    return 0;
+}
+
+int Instinct::ShownKind(const void* actor, int kind)
+{
+    if (!g_modChose)
+        return kind;
+    if (std::find(g_modEver.begin(), g_modEver.end(), actor) != g_modEver.end())
+        return int(Actors::Kind::Target);
+    if (kind == int(Actors::Kind::Target) || kind == int(Actors::Kind::OptionalTarget))
+        return 7;
+    return kind;
 }
 
 bool Instinct::Tinting()

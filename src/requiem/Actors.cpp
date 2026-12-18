@@ -779,6 +779,7 @@ const char* Actors::KindName(int kind)
     case 4: return "Animal";
     case 5: return "Police";
     case 6: return "Optional target";
+    case 7: return "Mission's target"; // under a mod's contract (Instinct::ShownKind)
     default: return "?";
     }
 }

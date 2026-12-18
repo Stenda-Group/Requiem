@@ -1,6 +1,7 @@
 #include "Render.h"
 #include "Textures.h"
 #include "Player.h"
+#include "Items.h"
 #include "Actors.h"
 #include "Awareness.h"
 #include "Escort.h"
@@ -183,6 +184,7 @@ namespace
             }
             Photo::Frame();
             Player::Frame();
+            Items::Frame();
             FreeCam::Frame();
             Actors::Frame();
             Awareness::Frame();

@@ -34,6 +34,8 @@ namespace Player
 
     unsigned char* GameData(); // ZHM3GameData, or nullptr before the first level
     unsigned char* SystemInterface(); // g_pSysInterface, or nullptr before the engine is up
+    // The cheat menu's "Give some" (CCheat::GiveSome), read by Items; nullptr if not found.
+    const unsigned char* GiveSomeCode();
 
     // Moves 47 so that his feet are at "feet", keeping his orientation (game thread).
     bool MoveHitman(const float feet[3]);

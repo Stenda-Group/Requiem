@@ -16,6 +16,7 @@
 #include "Instinct.h"
 #include "Muffle.h"
 #include "Player.h"
+#include "Items.h"
 #include "Post.h"
 #include "Actors.h"
 #include "GameText.h"
@@ -114,6 +115,7 @@ extern "C" __declspec(dllexport) void __cdecl RequiemStart()
     Textures::Install();
     // Player reads g_pGameData in ZLevelList::Begin: before Missions hooks that function.
     Player::Install();
+    Items::Install();
     Gamepad::Install();
     Missions::Install();
     Campaign::Install();

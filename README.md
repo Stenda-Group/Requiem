@@ -4,10 +4,10 @@
 
 <br>
 
-![Version](https://img.shields.io/badge/version-0.1.8-d7141e?style=for-the-badge&labelColor=111113)
+![Version](https://img.shields.io/badge/version-0.1.9-d7141e?style=for-the-badge&labelColor=111113)
 ![Game](https://img.shields.io/badge/Hitman-Blood%20Money-d7141e?style=for-the-badge&labelColor=111113)
 ![Platform](https://img.shields.io/badge/Windows-Steam%20%7C%20GOG-f2f2f2?style=for-the-badge&labelColor=111113)
-![SDK](https://img.shields.io/badge/mod%20SDK-7-f2f2f2?style=for-the-badge&labelColor=111113)
+![SDK](https://img.shields.io/badge/mod%20SDK-8-f2f2f2?style=for-the-badge&labelColor=111113)
 
 **Hitman: Blood Money, made for today's PCs — without touching a single game file.**
 
@@ -55,7 +55,7 @@ Each of them can be turned off in the launcher or the in-game menu.
 
 - **A launcher** — install, update, settings and mods in one window, in five languages (English, French, Spanish, Italian, Russian).
 - **Photo mode** — the game stands still and the camera flies free: focal length, tilt, depth of field, filters, exposure, vignette, grain and cinema bars; a PNG without the interface.
-- **An in-game menu (F9)** — player options, no clip that flies where you look and free camera (the view stays inside the level, never in the white void), every mission unlocked, places remembered per mission, and a Developer tab with the engine's wireframe view.
+- **An in-game menu (F9)** — player options, any item of the level given to 47 (Items tab), no clip that flies where you look and free camera (the view stays inside the level, never in the white void), every mission unlocked, places remembered per mission, and a Developer tab with the engine's wireframe view.
 
 ## 🔌 Mods
 
@@ -67,7 +67,7 @@ Mods are plain DLLs dropped in `Requiem\mods`, written against [one C header](sd
 | 🔔 **The game's events** | a mission starting or ending, a death, a knock-out, suspicion and alerts, witnesses, trespassing, disguises, bodies found or hidden, saves, keys |
 | 🎨 **Its own interface** | a HUD drawn over the game, a tab in the F9 menu, a button in the game's main menu, notifications, sounds, settings kept in the mod's folder |
 | 📸 **Photos** | of the mission's people, of the level's weapons, and of the level itself, through Requiem's camera |
-| 🎯 **The campaign** | start a mission (straight into it, without the briefing, if the mod likes), fail it with the game's own screen, write its objectives, choose what 47 brings and with which upgrades, show its own targets in red (Instinct and the map), leave restart, load and save out of the pause menu |
+| 🎯 **The campaign** | start a mission (straight into it, without the briefing, if the mod likes), fail it with the game's own screen or end it as won, write its objectives, choose what 47 brings and with which upgrades, show its own targets in red (Instinct and the map), leave restart, load and save out of the pause menu |
 
 ```c
 #include "RequiemMod.h"

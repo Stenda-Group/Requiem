@@ -21,6 +21,9 @@ void Log::Open(const std::wstring& folder)
     if (g_file)
         return;
     const std::wstring path = folder + L"\\requiem.log";
+    // The last session's log kept aside: after a crash the game is started again, and the lines
+    // that said where it crashed would be gone.
+    MoveFileExW(path.c_str(), (folder + L"\\requiem.previous.log").c_str(), MOVEFILE_REPLACE_EXISTING);
     g_file = _wfsopen(path.c_str(), L"w", _SH_DENYWR);
 }
 

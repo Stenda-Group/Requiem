@@ -24,6 +24,7 @@
 #include "Update.h"
 #include "FreeCam.h"
 #include "Instinct.h"
+#include "Items.h"
 #include "Mods.h"
 #include "Profiles.h"
 #include "BrandLogo.h"
@@ -81,12 +82,13 @@ namespace
     float g_frameTimes[HISTORY] = {};
     int g_frameIndex = 0;
 
-    enum Tab { TAB_OVERVIEW, TAB_PLAYER, TAB_ACTORS, TAB_DISPLAY, TAB_VIDEOS, TAB_SETTINGS, TAB_DEVELOPER, TAB_CONSOLE, TAB_ABOUT, TAB_COUNT };
-    constexpr const char* TAB_NAMES[TAB_COUNT] = {"Overview", "Player", "Actors", "Display", "Videos", "Settings", "Developer", "Console", "About"};
+    enum Tab { TAB_OVERVIEW, TAB_PLAYER, TAB_ACTORS, TAB_ITEMS, TAB_DISPLAY, TAB_VIDEOS, TAB_SETTINGS, TAB_DEVELOPER, TAB_CONSOLE, TAB_ABOUT, TAB_COUNT };
+    constexpr const char* TAB_NAMES[TAB_COUNT] = {"Overview", "Player", "Actors", "Items", "Display", "Videos", "Settings", "Developer", "Console", "About"};
     constexpr const char* TAB_DESCRIPTIONS[TAB_COUNT] = {
         "The game, the renderer and how fast it runs.",
         "47 himself: god mode, invisibility, ammo, time, teleport.",
         "Everyone in the mission: guards, civilians and targets.",
+        "Anything the level carries, given to 47 one by one.",
         "Resolution and field of view for modern screens.",
         "Cutscenes and intro videos.",
         "Requiem's own preferences.",
@@ -150,7 +152,7 @@ namespace
     // "Actors". A mod's tab id is TAB_COUNT + its rank among them.
     std::vector<int> TabOrder()
     {
-        std::vector<int> order = {TAB_OVERVIEW, TAB_PLAYER, TAB_ACTORS};
+        std::vector<int> order = {TAB_OVERVIEW, TAB_PLAYER, TAB_ACTORS, TAB_ITEMS};
         for (int i = 0; i < Mods::MenuCount(); ++i)
             order.push_back(TAB_COUNT + i);
         for (int tab = TAB_DISPLAY; tab < TAB_COUNT; ++tab)
@@ -971,6 +973,77 @@ namespace
         Note("Shortcut keys are set in the Settings tab. These options are saved with \"Save settings\".");
     }
 
+    char g_itemFilter[64] = {};
+    int g_itemKind = 0; // 0 weapons, 1 ammunition, 2 the rest
+
+    void TabItems()
+    {
+        if (!Items::Available())
+        {
+            Note("The game's item list was not found in this build.");
+            return;
+        }
+        if (!Player::InMission())
+        {
+            Note("Available once a mission is loaded.");
+            return;
+        }
+        const std::vector<Items::Item> items = Items::List();
+        static const char* const kinds[] = {"Weapons", "Ammunition", "Other"};
+        int counts[3] = {};
+        for (const Items::Item& it : items)
+            ++counts[int(it.kind)];
+        for (int k = 0; k < 3; ++k)
+        {
+            if (k)
+                ImGui::SameLine();
+            const std::string label = std::string(kinds[k]) + " (" + std::to_string(counts[k]) + ")##kind" + std::to_string(k);
+            if (k == g_itemKind ? PrimaryButton(label.c_str()) : SecondaryButton(label.c_str()))
+                g_itemKind = k;
+        }
+        ImGui::SetNextItemWidth(Em() * 16.f);
+        ImGui::InputTextWithHint("##itemfilter", "Search an item", g_itemFilter, sizeof(g_itemFilter));
+        Note("Given as the game gives them: one of each, with its ammunition; the ammunition 47 carries is refilled.");
+        std::string filter = g_itemFilter;
+        for (char& ch : filter)
+            ch = char(tolower(static_cast<unsigned char>(ch)));
+        auto lower = [](std::string text)
+        {
+            for (char& ch : text)
+                ch = char(tolower(static_cast<unsigned char>(ch)));
+            return text;
+        };
+        if (ImGui::BeginTable("##items", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerH,
+                              ImVec2(0.f, ImGui::GetContentRegionAvail().y)))
+        {
+            ImGui::TableSetupColumn("Item", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("##give", ImGuiTableColumnFlags_WidthFixed, Em() * 6.f);
+            for (const Items::Item& it : items)
+            {
+                if (int(it.kind) != g_itemKind)
+                    continue;
+                if (!filter.empty() && lower(it.label).find(filter) == std::string::npos &&
+                    lower(it.name).find(filter) == std::string::npos)
+                    continue;
+                ImGui::PushID(it.name.c_str());
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted(it.label.c_str());
+                if (it.label != it.name && ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", it.name.c_str());
+                ImGui::TableNextColumn();
+                if (SecondaryButton("  Give  "))
+                {
+                    Items::Give(it.name);
+                    Toast((it.label + " given").c_str());
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+    }
+
     void* g_selectedActor = nullptr;
     char g_actorFilter[64] = {};
     bool g_actorsAliveOnly = false;
@@ -991,7 +1064,7 @@ namespace
     {
         if (g_actorsAliveOnly && a.state == int(Actors::State::Dead))
             return false;
-        if (g_actorsKind >= 0 && a.kind != g_actorsKind)
+        if (g_actorsKind >= 0 && Instinct::ShownKind(a.actor, a.kind) != g_actorsKind)
             return false;
         if (!g_actorFilter[0])
             return true;
@@ -1041,7 +1114,7 @@ namespace
         {
             if (ImGui::Selectable("Every kind", g_actorsKind < 0))
                 g_actorsKind = -1;
-            for (int k = 0; k <= 6; ++k)
+            for (int k = 0; k <= 7; ++k)
                 if (ImGui::Selectable(Actors::KindName(k), g_actorsKind == k))
                     g_actorsKind = k;
             ImGui::EndCombo();
@@ -1087,7 +1160,7 @@ namespace
                     ImGui::SetTooltip("%s", a.group);
                 ImGui::PopID();
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(Actors::KindName(a.kind));
+                ImGui::TextUnformatted(Actors::KindName(Instinct::ShownKind(a.actor, a.kind)));
                 ImGui::TableNextColumn();
                 ImGui::TextColored(StateColor(a.state), "%s", Actors::StateName(a.state));
                 ImGui::TableNextColumn();
@@ -1127,7 +1200,7 @@ namespace
             Note("Click an actor in the list.");
             return;
         }
-        Row("Kind", "%s", Actors::KindName(selected->kind));
+        Row("Kind", "%s", Actors::KindName(Instinct::ShownKind(selected->actor, selected->kind)));
         if (selected->group[0])
             Row("Group", "%s", selected->group);
         Row("In the level", "%s", selected->name);
@@ -1655,6 +1728,7 @@ namespace
         case TAB_OVERVIEW: TabOverview(); break;
         case TAB_PLAYER: TabPlayer(); break;
         case TAB_ACTORS: TabActors(); break;
+        case TAB_ITEMS: TabItems(); break;
         case TAB_DISPLAY: TabDisplay(); break;
         case TAB_VIDEOS: TabVideos(); break;
         case TAB_SETTINGS: TabSettings(); break;
@@ -1850,9 +1924,9 @@ namespace
             char text[200];
             const std::string who = Mods::ActorName(a.actor, a.name);
             if (!who.empty())
-                sprintf_s(text, "%s  %s  %.0f m", who.c_str(), Actors::KindName(a.kind), a.distance);
+                sprintf_s(text, "%s  %s  %.0f m", who.c_str(), Actors::KindName(Instinct::ShownKind(a.actor, a.kind)), a.distance);
             else
-                sprintf_s(text, "%s  %s  %.0f m", a.label[0] ? a.label : a.ShortName(), Actors::KindName(a.kind), a.distance);
+                sprintf_s(text, "%s  %s  %.0f m", a.label[0] ? a.label : a.ShortName(), Actors::KindName(Instinct::ShownKind(a.actor, a.kind)), a.distance);
             const ImVec2 size = ImGui::CalcTextSize(text);
             const ImVec2 at(std::floor(screen.x * 0.5f * (1.f + x) - size.x * 0.5f),
                             std::floor(screen.y * 0.5f * (1.f - y) - size.y));
