@@ -533,6 +533,7 @@ namespace
         }
         Row("Antialiasing", "%s", !Config::Get().antialiasing ? "Off" : Fxaa::Active() ? "FXAA" : "FXAA (in missions)");
         Row("Ambient occlusion", "%s", !Config::Get().ambientOcclusion ? "Off"
+                                       : Post::EngineFilterOff()        ? "Unavailable (game's Post filter off)"
                                        : !Post::DepthReadable()         ? "Unavailable (depth not readable)"
                                        : Post::Occluding()              ? (Post::OcclusionHalf() ? "SSAO (half size)" : "SSAO")
                                                                         : "SSAO (in missions)");
@@ -682,6 +683,14 @@ namespace
              "before the game's interface, which stays sharp.");
 
         SectionTitle("Light and colour");
+        if (Post::EngineFilterOff())
+        {
+            ImGui::PushStyleColor(ImGuiCol_Text, WARNING);
+            ImGui::TextWrapped("The game's Post filter option is Off: ambient occlusion, the levels' colour filter, "
+                               "the livelier picture, the glow and the sharpening below need it. Set Options > "
+                               "Graphics > Post filter to High (the Low quality preset turns it off).");
+            ImGui::PopStyleColor();
+        }
         ImGui::Checkbox("Ambient occlusion (SSAO)", &settings.ambientOcclusion);
         if (settings.ambientOcclusion && Post::Occluding())
         {

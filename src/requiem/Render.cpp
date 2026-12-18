@@ -165,6 +165,7 @@ namespace
     void BeforePresent(IDirect3DDevice9* device, IDirect3DSurface9* backBuffer)
     {
         CountFrame();
+        Post::Frame();
         Studio::AfterScene(device, backBuffer);
         Overlay::Draw(device);
         Screenshot::AfterFrame(device, backBuffer, g_state.frames);

@@ -42,6 +42,8 @@ namespace Post
                     const Fxaa::Originals& originals);
     void BeforeReset(); // releases what lives in video memory
 
+    void Frame();           // each frame, before it is shown: notices a mission without the engine's filter
+    bool EngineFilterOff(); // in a mission where the engine's post filter does not run (the game's option at Off)
     bool DepthReadable(); // the scene's depth buffer was made readable
     bool Active();        // applied during the last frames
     bool Occluding();     // with ambient occlusion, during the last frames

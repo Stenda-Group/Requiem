@@ -465,6 +465,8 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
     unsigned long long g_beforeFrame = 0;       // the frame g_before was kept on
     bool g_inEngineFilter = false;              // inside ZPostFilterWintelD3D::Update
     bool g_gameEffect = false;                  // the engine's filter shows an effect (trail, finish)
+    unsigned long long g_filterFrame = 0;       // the last mission frame the engine's filter ran
+    int g_framesWithoutFilter = 0;              // mission frames in a row without it
     float g_dose = 1.f;                         // how much of the level's filter is kept, eased
     IDirect3DVertexShader9* g_vertex = nullptr;
     IDirect3DStateBlock9* g_state = nullptr;
@@ -1117,6 +1119,8 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
         // The trail of the last frames and the "finish" are off in ordinary play: on, they are an
         // effect of the game (death, a blow, a drug), which keeps the whole filter.
         g_gameEffect = mission && (std::fabs(Field(self, 0x18)) > 0.001f || std::fabs(Field(self, 0x30)) > 0.001f);
+        if (mission)
+            g_filterFrame = Render::Get().frames;
         g_inEngineFilter = true;
         if (!(mission && s.postTest == "noengine")) // test view: the scene without the engine's filter
             o_Update(self, edx, view);
@@ -1318,6 +1322,35 @@ void Post::BeforeReset()
     for (Depth& d : g_depths)
         Free(d.texture);
     g_depths.clear();
+}
+
+void Post::Frame()
+{
+    // The game's "Post filter" option (Options, Graphics) at Off: the engine draws no filter in
+    // missions, so nothing runs after it (the levels' colour filter is its own, sharpening, glow
+    // and the livelier picture come after it) and the scene is not copied where the occlusion is
+    // drawn. Said once in the log, and shown in the overlay.
+    if (!Player::InMission())
+    {
+        g_framesWithoutFilter = 0;
+        return;
+    }
+    const unsigned long long frame = Render::Get().frames;
+    if (g_filterFrame + 1 >= frame)
+    {
+        if (g_framesWithoutFilter >= 120)
+            Log::Write("Post: the engine's post filter runs again");
+        g_framesWithoutFilter = 0;
+        return;
+    }
+    if (++g_framesWithoutFilter == 120)
+        Log::Write("Post: the engine's post filter does not run in this mission (the game's Post filter "
+                   "option is Off?): no ambient occlusion, levels' colour filter, sharpening nor glow");
+}
+
+bool Post::EngineFilterOff()
+{
+    return g_framesWithoutFilter >= 120;
 }
 
 bool Post::DepthReadable()

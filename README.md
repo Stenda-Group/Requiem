@@ -4,7 +4,7 @@
 
 <br>
 
-![Version](https://img.shields.io/badge/version-0.1.9-d7141e?style=for-the-badge&labelColor=111113)
+![Version](https://img.shields.io/badge/version-0.2.0-d7141e?style=for-the-badge&labelColor=111113)
 ![Game](https://img.shields.io/badge/Hitman-Blood%20Money-d7141e?style=for-the-badge&labelColor=111113)
 ![Platform](https://img.shields.io/badge/Windows-Steam%20%7C%20GOG-f2f2f2?style=for-the-badge&labelColor=111113)
 ![SDK](https://img.shields.io/badge/mod%20SDK-8-f2f2f2?style=for-the-badge&labelColor=111113)
@@ -30,7 +30,7 @@
 
 - **Any screen** — up to 4K and 32:9, wider field of view, a bigger HUD, borderless window, fullscreen without the exclusive mode (other windows show over the game, black bars around a picture narrower than the screen).
 - **HD textures** — enlarged by an AI upscaler, keeping the grain of skin and cloth, downloaded by the launcher.
-- **Sharper and livelier** — antialiasing, ambient occlusion (SSAO, at half size on slower cards), sharpening, a glow around light, softer light and livelier colours (each level's dull tint can be toned down), better shadows and filtering.
+- **Sharper and livelier** — antialiasing, ambient occlusion (SSAO, at half size on slower cards), sharpening, a glow around light, softer light and livelier colours (each level's dull tint can be toned down), better shadows and filtering. These effects need the game's own *Options › Graphics › Post filter* on High (the Low preset turns it off); the overlay says so when it is off.
 - **High frame rates** — 47 no longer gets stuck in doorways above 60 fps, with no frame cap.
 - **Smooth** — HD textures load over several frames instead of freezing one; a fix for the game's own bug that could leave 47 without collisions after climbing through a window, so that he fell through the floor.
 
