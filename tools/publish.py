@@ -62,25 +62,30 @@ def api(method, url, body=None, data=None, content_type=None):
             return e.code, text
 
 
-def build_archive(version):
+def build_archive(version, nexus=False):
+    """nexus: the Nexus Mods copy (tools\\build_nexus.cmd), from build-nexus, without the launcher:
+    Nexus forbids a mod that downloads files, and the launcher installs and updates from GitHub."""
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
-    out = dist / f"requiem-v{version}.zip"
-    deps = BUILD / "_deps"
+    build = ROOT / "build-nexus" if nexus else BUILD
+    out = dist / (f"requiem-v{version}-nexus.zip" if nexus else f"requiem-v{version}.zip")
+    deps = build / "_deps"
     files = {
         "Requiem.exe": BUILD / "launcher" / "Requiem.exe",
-        "nvCPL.dll": BUILD / "nvCPL.dll",
-        "Requiem/Requiem.dll": BUILD / "Requiem.dll",
-        "Requiem/mods/ExampleMod.dll": BUILD / "ExampleMod.dll",
+        "nvCPL.dll": build / "nvCPL.dll",
+        "Requiem/Requiem.dll": build / "Requiem.dll",
+        "Requiem/mods/ExampleMod.dll": build / "ExampleMod.dll",
         "Requiem/sdk/RequiemMod.h": ROOT / "sdk" / "RequiemMod.h",
         "Requiem/licences/MinHook.txt": deps / "minhook-src" / "LICENSE.txt",
         "Requiem/licences/DearImGui.txt": deps / "imgui-src" / "LICENSE.txt",
         "Requiem/licences/nlohmann-json.txt": deps / "json-src" / "LICENSE.MIT",
-        "Requiem/audio/dsound.dll": BUILD / "audio" / "dsound.dll",
-        "Requiem/audio/dsoal-aldrv.dll": BUILD / "audio" / "dsoal-aldrv.dll",
-        "Requiem/licences/DSOAL.txt": BUILD / "audio" / "DSOAL.txt",
-        "Requiem/licences/OpenAL-Soft.txt": BUILD / "audio" / "OpenAL-Soft.txt",
+        "Requiem/audio/dsound.dll": build / "audio" / "dsound.dll",
+        "Requiem/audio/dsoal-aldrv.dll": build / "audio" / "dsoal-aldrv.dll",
+        "Requiem/licences/DSOAL.txt": build / "audio" / "DSOAL.txt",
+        "Requiem/licences/OpenAL-Soft.txt": build / "audio" / "OpenAL-Soft.txt",
     }
+    if nexus:
+        del files["Requiem.exe"]
     for src in files.values():
         if not src.exists():
             sys.exit(f"missing {src}: build first (tools\\build.cmd)")
@@ -92,11 +97,18 @@ def build_archive(version):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--notes-file", required=True)
+    p.add_argument("--notes-file")
     p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--nexus", action="store_true", help="only build the Nexus Mods archive")
     a = p.parse_args()
 
     version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    if a.nexus:
+        out = build_archive(version, nexus=True)
+        print(f"{out.name} ({out.stat().st_size // 1024} KB), SHA-256 {hashlib.sha256(out.read_bytes()).hexdigest()}")
+        return
+    if not a.notes_file:
+        p.error("--notes-file is required")
     tag = "v" + version
     notes = pathlib.Path(a.notes_file).read_text(encoding="utf-8")
     archive = build_archive(version)

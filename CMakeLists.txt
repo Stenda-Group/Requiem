@@ -59,6 +59,7 @@ add_library(Loader SHARED src/loader/nvCPL.cpp src/loader/nvCPL.def)
 set_target_properties(Loader PROPERTIES OUTPUT_NAME "nvCPL")
 
 # ---------------------------------------------------------------- Requiem.dll
+option(REQUIEM_NEXUS "Build without the online update (Nexus Mods)" OFF)
 add_library(Requiem SHARED
     src/requiem/Requiem.cpp
     src/requiem/Campaign.cpp
@@ -101,7 +102,7 @@ add_library(Requiem SHARED
     src/requiem/Fxaa.cpp
     src/requiem/Detail.cpp
     src/requiem/Gamepad.cpp
-    src/requiem/Update.cpp
+    $<IF:$<BOOL:${REQUIEM_NEXUS}>,src/requiem/UpdateOffline.cpp,src/requiem/Update.cpp>
     ${minhook_SOURCE_DIR}/src/buffer.c
     ${minhook_SOURCE_DIR}/src/hook.c
     ${minhook_SOURCE_DIR}/src/trampoline.c
@@ -120,7 +121,11 @@ target_include_directories(Requiem PRIVATE
     ${imgui_SOURCE_DIR}/backends
     ${json_SOURCE_DIR}/include
 )
-target_link_libraries(Requiem PRIVATE d3d9 dxguid user32 gdi32 winhttp bcrypt shell32 ole32 oleaut32 windowscodecs)
+target_link_libraries(Requiem PRIVATE d3d9 dxguid user32 gdi32 bcrypt shell32 ole32 oleaut32 windowscodecs)
+# The Nexus Mods build never goes online (no update): see src/requiem/UpdateOffline.cpp.
+if(NOT REQUIEM_NEXUS)
+    target_link_libraries(Requiem PRIVATE winhttp)
+endif()
 # Requiem's own sounds are built into the DLL (assets/sounds, found through the include path).
 set(REQUIEM_RC_DEFINITIONS "REQUIEM_VERSION_COMMAS=${REQUIEM_VERSION_COMMAS}")
 if(EXISTS "${CMAKE_SOURCE_DIR}/assets/sounds/instinct.wav")

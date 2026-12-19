@@ -1291,9 +1291,12 @@ namespace
         if (ImGui::Checkbox("Keep running in the background", &settings.runInBackground))
             Game::RunInBackground(settings.runInBackground);
         Note("By default the game pauses as soon as its window loses focus.");
-        ImGui::Checkbox("Check for updates at start-up", &settings.checkUpdates);
-        Note("Reads Requiem's latest release on GitHub, a few seconds after the game starts; nothing is "
-             "sent. A new version is shown in Overview and installed from About.");
+        if (!Update::Get().offline)
+        {
+            ImGui::Checkbox("Check for updates at start-up", &settings.checkUpdates);
+            Note("Reads Requiem's latest release on GitHub, a few seconds after the game starts; nothing is "
+                 "sent. A new version is shown in Overview and installed from About.");
+        }
         ImGui::Checkbox("Start on the main menu", &settings.autoProfile);
         Note("No profile screen: the profile played last is loaded, or one is created under your Windows "
              "name when there is none. \"Exit profile\" in the main menu still opens the game's profile "
@@ -1503,7 +1506,10 @@ namespace
             switch (update.stage)
             {
             case Update::Stage::Off:
-                Row("Status", "Not checked (turned off in Settings)");
+                if (update.offline)
+                    Row("Status", "This copy never goes online: new versions are on Nexus Mods");
+                else
+                    Row("Status", "Not checked (turned off in Settings)");
                 break;
             case Update::Stage::Checking:
                 Row("Status", "Checking…");

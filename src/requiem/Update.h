@@ -35,6 +35,7 @@ namespace Update
         std::string page;       // its release page
         std::string error;      // why the check or the install failed, for the menu
         bool installable = false; // both files and their checksums were found
+        bool offline = false;     // the Nexus Mods build: never goes online
     };
     State Get();
 
