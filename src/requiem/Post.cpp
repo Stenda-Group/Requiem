@@ -38,7 +38,7 @@ float Luma(float3 c) { return dot(c, float3(0.299, 0.587, 0.114)); }
     // Ambient occlusion, after "Scalable Ambient Obscurance" (McGuire et al., 2012): a spiral of
     // samples around the pixel, in a world radius; each one that stands in front of the
     // pixel's surface, and near it, darkens it.
-    //   c1: 1 / width, 1 / height.  c2: radius, radius², intensity / radius^6, fade distance.
+    //   c1: 1 / width, 1 / height.  c2: radius, radius², intensity / radius^5, fade distance.
     const char* AO_SHADER = R"(
 float4 texel : register(c1);
 float4 ao : register(c2);
@@ -415,8 +415,8 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
 )";
 
     constexpr D3DFORMAT INTZ = D3DFORMAT(MAKEFOURCC('I', 'N', 'T', 'Z'));
-    constexpr float AO_RADIUS = 60.f;      // world units (centimetres): how far around a pixel
-    constexpr float AO_INTENSITY = 1.4f;   // how dark a fully enclosed corner gets, before the strength setting
+    constexpr float AO_RADIUS = 40.f;      // world units (centimetres): how far around a pixel
+    constexpr float AO_INTENSITY = 0.6f;   // how dark a fully enclosed corner gets, before the strength setting
     constexpr float AO_FADE = 4000.f;      // no occlusion beyond 40 m (it would only add noise)
 
     struct Vertex
@@ -431,6 +431,19 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
         IDirect3DSurface9* surface = nullptr;
     };
     std::vector<Depth> g_depths;
+    IDirect3DTexture9* g_lastDepth = nullptr;   // the last of them bound (not owned)
+    unsigned long long g_lastDepthFrame = ~0ull; // during that frame
+    // The engine has two of them at the screen's size, and the one bound when it copies the
+    // scene is not always the one it drew the scene into (that one read empty: no occlusion at
+    // all). The scene's is the one that received the most draws during the frame.
+    IDirect3DTexture9* g_boundDepth = nullptr;    // ours bound now, if any
+    struct DepthDraws
+    {
+        IDirect3DTexture9* texture;
+        unsigned draws;
+    };
+    DepthDraws g_draws[4] = {};
+    unsigned long long g_drawsFrame = ~0ull;
     int g_intz = -1; // the card can read a depth buffer (INTZ): -1 not asked yet
 
     IDirect3DTexture9* g_copy = nullptr; // the scene, read by the last pass
@@ -903,7 +916,10 @@ Out main(float3 position : POSITION, float2 uv : TEXCOORD0)
             const float r = AO_RADIUS;
             // At half size the coarser samples and the filtered read lighten it a little.
             const float intensity = AO_INTENSITY * (g_aoHalf ? 1.1f : 1.f);
-            const float ao[4] = {r, r * r, intensity / (r * r * r * r * r * r), AO_FADE};
+            // SAO's sum is in 1 / length (v.n / v.v): written for metres, in the game's centimetres it
+            // came out 60 times too weak, and no corner darkened at all. Multiplied by the radius, it
+            // no longer depends on the unit.
+            const float ao[4] = {r, r * r, intensity / (r * r * r * r * r), AO_FADE};
             device->SetPixelShaderConstantF(1, texel, 1);
             device->SetPixelShaderConstantF(2, ao, 1);
             Pass(device, g_aoSurface[0], g_aoShader, g_aoWidth, g_aoHeight);
@@ -1169,6 +1185,13 @@ bool Post::CreateSceneDepth(IDirect3DDevice9* device, UINT width, UINT height, D
         it->texture->AddRef();
         if (it->texture->Release() == 1)
         {
+            if (g_lastDepth == it->texture)
+                g_lastDepth = nullptr;
+            if (g_boundDepth == it->texture)
+                g_boundDepth = nullptr;
+            for (auto& d : g_draws)
+                if (d.texture == it->texture)
+                    d = {};
             it->texture->Release();
             it = g_depths.erase(it);
         }
@@ -1209,14 +1232,57 @@ void Post::BeforeCopy(IDirect3DDevice9* device, IDirect3DSurface9* source, unsig
         return;
 
     // The depth of this scene: the depth buffer bound while it was drawn, if it is one of ours.
+    // Otherwise the last of ours bound during this frame: the engine may have bound another depth
+    // buffer (or none) by the time it copies the scene, and that one keeps what was drawn.
     IDirect3DTexture9* depth = nullptr;
     IDirect3DSurface9* bound = nullptr;
+    D3DSURFACE_DESC boundDesc{};
     if (SUCCEEDED(device->GetDepthStencilSurface(&bound)) && bound)
     {
         for (const Depth& d : g_depths)
             if (d.surface == bound)
                 depth = d.texture;
+        if (!depth)
+            bound->GetDesc(&boundDesc);
         bound->Release();
+    }
+    const bool earlier = !depth && g_lastDepth && g_lastDepthFrame == frame;
+    if (earlier)
+        depth = g_lastDepth;
+    // The one that received the most draws this frame, if it is not that one.
+    IDirect3DTexture9* most = nullptr;
+    unsigned mostDraws = 0, boundDraws = 0;
+    if (g_drawsFrame == frame)
+        for (const auto& d : g_draws)
+        {
+            if (d.texture && d.draws > mostDraws)
+                most = d.texture, mostDraws = d.draws;
+            if (d.texture && d.texture == depth)
+                boundDraws = d.draws;
+        }
+    const bool swapped = most && most != depth;
+    if (swapped)
+    {
+        static bool told = false;
+        if (!told)
+        {
+            told = true;
+            Log::Write("Post: the scene's depth is the one drawn into (%u draws), not the one bound (%u)", mostDraws,
+                       boundDraws);
+        }
+        depth = most;
+    }
+    static int said = -1; // what was logged last: 0 bound, 1 bound earlier in the frame, 2 none of ours
+    const int now = !depth ? 2 : earlier ? 1 : 0;
+    if (now != said)
+    {
+        said = now;
+        if (now == 2)
+            Log::Write("Post: no readable depth this frame (%d made readable; bound now: %s %ux%u, format %d)",
+                       int(g_depths.size()), bound ? "another" : "none", boundDesc.Width, boundDesc.Height,
+                       int(boundDesc.Format));
+        else
+            Log::Write("Post: the scene's depth read %s", earlier ? "from earlier in the frame" : "as bound");
     }
     if (Prepare(device, desc) &&
         SUCCEEDED(originals.StretchRect(device, source, nullptr, g_copySurface, nullptr, D3DTEXF_NONE)))
@@ -1322,6 +1388,45 @@ void Post::BeforeReset()
     for (Depth& d : g_depths)
         Free(d.texture);
     g_depths.clear();
+    g_lastDepth = nullptr;
+    g_lastDepthFrame = ~0ull;
+    g_boundDepth = nullptr;
+    for (auto& d : g_draws)
+        d = {};
+}
+
+void Post::DepthBound(IDirect3DSurface9* surface, unsigned long long frame)
+{
+    g_boundDepth = nullptr;
+    if (!surface)
+        return;
+    for (const Depth& d : g_depths)
+        if (d.surface == surface)
+        {
+            g_lastDepth = d.texture;
+            g_lastDepthFrame = frame;
+            g_boundDepth = d.texture;
+        }
+}
+
+void Post::Drawn()
+{
+    if (!g_boundDepth)
+        return;
+    const unsigned long long frame = Render::Get().frames;
+    if (frame != g_drawsFrame)
+    {
+        g_drawsFrame = frame;
+        for (auto& d : g_draws)
+            d = {};
+    }
+    for (auto& d : g_draws)
+        if (d.texture == g_boundDepth || !d.texture)
+        {
+            d.texture = g_boundDepth;
+            ++d.draws;
+            return;
+        }
 }
 
 void Post::Frame()

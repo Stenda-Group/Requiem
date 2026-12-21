@@ -41,6 +41,10 @@ namespace Post
     void BeforeCopy(IDirect3DDevice9* device, IDirect3DSurface9* source, unsigned long long frame,
                     const Fxaa::Originals& originals);
     void BeforeReset(); // releases what lives in video memory
+    // From SetDepthStencilSurface: remembers the readable depth buffer the scene is drawn into,
+    // since the engine may have bound another one (or none) by the time it copies the scene.
+    void DepthBound(IDirect3DSurface9* surface, unsigned long long frame);
+    void Drawn(); // from DrawIndexedPrimitive: counts what is drawn into the bound depth buffer
 
     void Frame();           // each frame, before it is shown: notices a mission without the engine's filter
     bool EngineFilterOff(); // in a mission where the engine's post filter does not run (the game's option at Off)

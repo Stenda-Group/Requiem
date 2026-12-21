@@ -65,6 +65,7 @@ namespace
     constexpr int VT_DEVICE_CREATETEXTURE = 23;
     constexpr int VT_DEVICE_CREATEDEPTHSTENCIL = 29;
     constexpr int VT_DEVICE_STRETCHRECT = 34;
+    constexpr int VT_DEVICE_SETDEPTHSTENCIL = 39;
     constexpr int VT_DEVICE_CLEAR = 43;
     constexpr int VT_DEVICE_SETSCISSORRECT = 75;
     constexpr int VT_DEVICE_SETTEXTURE = 65;
@@ -511,6 +512,15 @@ namespace
         return o_StretchRect(device, src, sr, dst, dr, filter);
     }
 
+    // The depth buffer the scene is drawn into, for the ambient occlusion (Post::BeforeCopy).
+    using FnSetDepthStencil = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, IDirect3DSurface9*);
+    FnSetDepthStencil o_SetDepthStencil = nullptr;
+    HRESULT STDMETHODCALLTYPE h_SetDepthStencil(IDirect3DDevice9* device, IDirect3DSurface9* surface)
+    {
+        Post::DepthBound(surface, g_state.frames);
+        return o_SetDepthStencil(device, surface);
+    }
+
     // The colour the scene is cleared with: what the free camera takes for "nothing to see".
     using FnClear = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, DWORD, const D3DRECT*, DWORD, D3DCOLOR, float,
                                                 DWORD);
@@ -529,6 +539,7 @@ namespace
                                                      UINT minIndex, UINT vertices, UINT start, UINT count)
     {
         const HRESULT hr = o_DrawIndexedPrimitive(device, type, base, minIndex, vertices, start, count);
+        Post::Drawn();
         if (SUCCEEDED(hr) && Instinct::Tinting())
             Instinct::AfterDraw(device, o_DrawIndexedPrimitive, type, base, minIndex, vertices, start, count);
         return hr;
@@ -544,6 +555,8 @@ namespace
                         reinterpret_cast<void**>(&o_CreateDepthStencil), "Device::CreateDepthStencilSurface");
         ReplaceInVtable(device, VT_DEVICE_STRETCHRECT, reinterpret_cast<void*>(&h_StretchRect),
                         reinterpret_cast<void**>(&o_StretchRect), "Device::StretchRect");
+        ReplaceInVtable(device, VT_DEVICE_SETDEPTHSTENCIL, reinterpret_cast<void*>(&h_SetDepthStencil),
+                        reinterpret_cast<void**>(&o_SetDepthStencil), "Device::SetDepthStencilSurface");
         ReplaceInVtable(device, VT_DEVICE_CLEAR, reinterpret_cast<void*>(&h_Clear),
                         reinterpret_cast<void**>(&o_Clear), "Device::Clear");
         ReplaceInVtable(device, VT_DEVICE_SETSCISSORRECT, reinterpret_cast<void*>(&h_SetScissor),
