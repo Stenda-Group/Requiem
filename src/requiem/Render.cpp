@@ -132,10 +132,11 @@ namespace
 
     void LogParameters(const char* when, const D3DPRESENT_PARAMETERS& p)
     {
-        Log::Write("%s: %ux%u, %s, %u Hz, format %d, antialiasing %d (quality %lu), interval 0x%X, swap effect %d, %u back buffers, flags 0x%lX", when,
+        Log::Write("%s: %ux%u, %s, %u Hz, format %d, antialiasing %d (quality %lu), interval 0x%X, swap effect %d, %u back buffers, flags 0x%lX, automatic depth %s (format %d)", when,
                    p.BackBufferWidth, p.BackBufferHeight, p.Windowed ? "windowed" : "fullscreen",
                    p.FullScreen_RefreshRateInHz, p.BackBufferFormat, p.MultiSampleType, p.MultiSampleQuality,
-                   p.PresentationInterval, p.SwapEffect, p.BackBufferCount, p.Flags);
+                   p.PresentationInterval, p.SwapEffect, p.BackBufferCount, p.Flags,
+                   p.EnableAutoDepthStencil ? "yes" : "no", int(p.AutoDepthStencilFormat));
     }
 
     void CountFrame()
@@ -227,6 +228,11 @@ namespace
     // its fullscreen kept, so that it never knows.
     bool g_heldFullscreen = false;
 
+    // The automatic depth buffer (defined below, after the original functions)
+    void TakeAutoDepth(D3DPRESENT_PARAMETERS& p);
+    void GiveAutoDepth(IDirect3DDevice9* device);
+    void DropAutoDepth(IDirect3DDevice9* device);
+
     D3DPRESENT_PARAMETERS HoldFullscreen(const D3DPRESENT_PARAMETERS& asked)
     {
         D3DPRESENT_PARAMETERS p = asked;
@@ -291,7 +297,9 @@ namespace
         const BOOL windowed = game.Windowed;
         const UINT refresh = game.FullScreen_RefreshRateInHz;
         const UINT interval = game.PresentationInterval;
+        const BOOL autoDepth = game.EnableAutoDepthStencil;
         game = used;
+        game.EnableAutoDepthStencil = autoDepth;
         game.Windowed = windowed;
         game.FullScreen_RefreshRateInHz = refresh;
         game.PresentationInterval = interval;
@@ -373,10 +381,16 @@ namespace
         FreeCam::BeforeReset();
         Studio::BeforeReset();
         Textures::BeforeReset(device);
+        DropAutoDepth(device);
         D3DPRESENT_PARAMETERS used{};
         if (parameters)
+        {
             used = HoldFullscreen(*parameters);
+            TakeAutoDepth(used);
+        }
         const HRESULT hr = o_Reset(device, parameters ? &used : nullptr);
+        if (SUCCEEDED(hr))
+            GiveAutoDepth(device);
         if (parameters)
             GiveBack(*parameters, used);
         if (SUCCEEDED(hr) && parameters)
@@ -472,6 +486,16 @@ namespace
             w = h = ShadowSize();
         else if (Post::CreateSceneDepth(device, w, h, format, ms, out))
             return D3D_OK;
+        else
+        {
+            static int told = 0;
+            if (told < 8)
+            {
+                ++told;
+                Log::Write("Depth buffer %ux%u, format %d, antialiasing %d: kept as the engine asked", w, h,
+                           int(format), int(ms));
+            }
+        }
         return o_CreateDepthStencil(device, w, h, format, ms, q, discard, out, shared);
     }
 
@@ -519,6 +543,68 @@ namespace
     {
         Post::DepthBound(surface, g_state.frames);
         return o_SetDepthStencil(device, surface);
+    }
+
+    // The automatic depth buffer Direct3D makes with the device cannot be read as a texture.
+    // The engine draws the scene into it in fullscreen (in a window it makes its own, which
+    // Requiem makes readable): there, the ambient occlusion found only a stray buffer with one
+    // building in it (issue #2). Direct3D is asked for none, and a readable one of the same
+    // format is bound in its place, after the device is made and after each Reset.
+    bool g_autoDepthWanted = false;
+    D3DFORMAT g_autoDepthFormat = D3DFMT_UNKNOWN;
+    IDirect3DSurface9* g_autoDepth = nullptr; // ours: the device lets go of it whenever another is bound
+
+    void TakeAutoDepth(D3DPRESENT_PARAMETERS& p)
+    {
+        g_autoDepthWanted = p.EnableAutoDepthStencil && p.MultiSampleType == D3DMULTISAMPLE_NONE &&
+                            (p.AutoDepthStencilFormat == D3DFMT_D24S8 || p.AutoDepthStencilFormat == D3DFMT_D24X8);
+        if (!g_autoDepthWanted)
+            return;
+        g_autoDepthFormat = p.AutoDepthStencilFormat;
+        p.EnableAutoDepthStencil = FALSE;
+        p.Flags &= ~DWORD(D3DPRESENTFLAG_DISCARD_DEPTHSTENCIL);
+    }
+
+    void GiveAutoDepth(IDirect3DDevice9* device)
+    {
+        if (!g_autoDepthWanted || !device)
+            return;
+        IDirect3DSurface9* backBuffer = nullptr;
+        D3DSURFACE_DESC screen{};
+        if (FAILED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &backBuffer)))
+            return;
+        backBuffer->GetDesc(&screen);
+        backBuffer->Release();
+        IDirect3DSurface9* depth = nullptr;
+        const bool readable =
+            Post::CreateSceneDepth(device, screen.Width, screen.Height, g_autoDepthFormat, D3DMULTISAMPLE_NONE, &depth);
+        // No INTZ: an ordinary one, the game needs its depth buffer
+        if (!readable && FAILED(o_CreateDepthStencil(device, screen.Width, screen.Height, g_autoDepthFormat,
+                                                     D3DMULTISAMPLE_NONE, 0, FALSE, &depth, nullptr)))
+        {
+            Log::Write("Automatic depth buffer (%ux%u) could not be made", screen.Width, screen.Height);
+            return;
+        }
+        device->SetDepthStencilSurface(depth);
+        g_autoDepth = depth;
+        Log::Write("Automatic depth buffer (%ux%u, format %d): %s", screen.Width, screen.Height,
+                   int(g_autoDepthFormat), readable ? "a readable one in its place" : "an ordinary one in its place");
+    }
+
+    // Before a Reset: Direct3D refuses it while the device or Requiem still holds a depth buffer.
+    void DropAutoDepth(IDirect3DDevice9* device)
+    {
+        if (!g_autoDepth)
+            return;
+        IDirect3DSurface9* bound = nullptr;
+        if (SUCCEEDED(device->GetDepthStencilSurface(&bound)) && bound)
+        {
+            if (bound == g_autoDepth)
+                device->SetDepthStencilSurface(nullptr);
+            bound->Release();
+        }
+        g_autoDepth->Release();
+        g_autoDepth = nullptr;
     }
 
     // The colour the scene is cleared with: what the free camera takes for "nothing to see".
@@ -590,7 +676,10 @@ namespace
 
         D3DPRESENT_PARAMETERS used{};
         if (parameters)
+        {
             used = HoldFullscreen(*parameters);
+            TakeAutoDepth(used);
+        }
         const HRESULT hr = o_CreateDevice(d3d, adapter, type, window, behavior, parameters ? &used : nullptr, result);
         if (parameters)
             GiveBack(*parameters, used);
@@ -605,6 +694,7 @@ namespace
         if (parameters)
             g_state.parameters = used;
         HookDevice(*result);
+        GiveAutoDepth(*result);
         if (Config::Get().borderless)
             WindowStyle(true);
         return hr;
